@@ -4,3 +4,25 @@ test:
   script:
     - npm ci
     - npm test
+
+v2_web:
+  image: node:24-bookworm-slim
+  script:
+    - cd v2/web
+    - npm ci
+    - npm run build
+
+v2_api:
+  image: golang:1.26-bookworm
+  services:
+    - name: postgres:17-bookworm
+      alias: postgres
+  variables:
+    POSTGRES_DB: energy_v2_test
+    POSTGRES_USER: energy
+    POSTGRES_PASSWORD: energy-ci
+    ENERGY_TEST_DATABASE: "postgres://energy:energy-ci@postgres:5432/energy_v2_test?sslmode=disable"
+  script:
+    - cd v2/api
+    - go vet ./...
+    - go test -count=1 ./...

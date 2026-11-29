@@ -1,0 +1,44 @@
+INSERT INTO regions(name) VALUES ('Северный регион'),('Восточный регион'),('Южный регион');
+
+INSERT INTO branches(region_id,code,name,branch_type,address,area,floors,hours,contact)
+SELECT r.id,'OPS-' || lpad((x.i+1)::text,3,'0'),'ОПС ' || x.name,'Городское',
+       'Учебная улица, ' || (x.i+1),180+x.i*8,1,'09:00–18:00','Служба эксплуатации'
+FROM (VALUES (0,'Кедровое'),(1,'Берёзовое'),(2,'Сосновое'),(3,'Лесное'),
+             (4,'Речное'),(5,'Озёрное'),(6,'Степное'),(7,'Центральное'),
+             (8,'Заречное'),(9,'Северное')) AS x(i,name)
+JOIN regions r ON r.name = CASE WHEN x.i<6 OR x.i=7 THEN 'Северный регион'
+                               WHEN x.i=6 THEN 'Южный регион' ELSE 'Восточный регион' END
+ORDER BY x.i;
+
+INSERT INTO meters(branch_id,resource_code,label)
+SELECT b.id,r.code,r.name FROM branches b CROSS JOIN resources r
+WHERE r.code <> 'gas' OR b.code = 'OPS-007';
+
+INSERT INTO tariffs
+SELECT region.id,x.resource,date '2024-01-01',x.rate
+FROM regions region CROSS JOIN (VALUES ('heat',267000),('electric',730),('water',5900),('gas',880)) x(resource,rate);
+
+INSERT INTO monthly_context
+SELECT b.id,(date '2024-10-01' + n*interval '1 month')::date,
+       greatest(0,round(((ARRAY[790,690,540,260,65,4,0,0,105,355,565,740])
+            [EXTRACT(MONTH FROM date '2024-10-01' + n*interval '1 month')::int]
+            + ((n*13+(substring(b.code from 5)::int-1)*9)%47)-23) * CASE WHEN b.code='OPS-007' THEN 0.44 ELSE 1 END)),
+       1900+(substring(b.code from 5)::int-1)*100+(n%5)*40
+FROM branches b CROSS JOIN generate_series(0,24) n WHERE b.code <= 'OPS-007';
+
+INSERT INTO readings(meter_id,day,value)
+SELECT m.id,date '2024-10-01',1000 FROM meters m JOIN branches b ON b.id=m.branch_id
+WHERE b.code <= 'OPS-007';
+
+INSERT INTO readings(meter_id,day,value)
+SELECT meter_id,(month+interval '1 month')::date,1000+sum(round(used,3)) OVER(PARTITION BY meter_id ORDER BY month)
+FROM (
+    SELECT m.id meter_id,c.month,
+      CASE m.resource_code
+      WHEN 'heat' THEN b.area*c.heating_degree_days*0.000085*(0.94+(substring(b.code from 5)::int-1)*0.024)
+        * CASE WHEN b.code='OPS-001' AND c.month>=date '2026-08-01' THEN 1.67 ELSE 1 END
+      WHEN 'electric' THEN b.area*(5.4+(((EXTRACT(YEAR FROM c.month)::int-2024)*12+EXTRACT(MONTH FROM c.month)::int-10)%3)*0.45)
+      WHEN 'water' THEN c.visitors*0.0086
+      WHEN 'gas' THEN 30+c.heating_degree_days*0.42 END AS used
+    FROM meters m JOIN branches b ON b.id=m.branch_id JOIN monthly_context c ON c.branch_id=b.id
+) periods;

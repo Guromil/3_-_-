@@ -1,0 +1,4 @@
+.local/
+web/dist/
+web/node_modules/
+*.exe
