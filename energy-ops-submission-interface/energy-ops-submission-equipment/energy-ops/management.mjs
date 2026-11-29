@@ -65,6 +65,7 @@ export function setupManagement({ request, getNetwork, refresh, fill, getSession
   let customVersion = 0;
   let importPreview;
   let workVersion = 0;
+  let workChoicesVersion = 0;
 
   const session = () => getSession();
   const admin = () => session().account?.role === 'admin';
@@ -373,17 +374,33 @@ export function setupManagement({ request, getNetwork, refresh, fill, getSession
     const soon = new Date(now + 'T00:00:00Z');
     soon.setUTCDate(soon.getUTCDate() + 7);
     const deadline = soon.toISOString().slice(0, 10);
-    $('work-reminders').textContent = 'Просрочено: ' + rows.filter(row => !row.completed && row.due < now).length +
-      ' · до 7 дней: ' + rows.filter(row => !row.completed && row.due >= now && row.due <= deadline).length;
+    const active = rows.filter(row => !row.completed && !row.equipment_retired);
+    $('work-reminders').textContent = 'Просрочено: ' + active.filter(row => row.due < now).length +
+      ' · до 7 дней: ' + active.filter(row => row.due >= now && row.due <= deadline).length;
     const month = $('work-month').value;
     const shown = rows.filter(row => scheduledDay ? row.due === scheduledDay : row.due.startsWith(month));
     const items = shown.map(row => {
       const card = el('article', undefined, 'work-item');
-      const status = row.completed ? 'Выполнено' : row.due < now ? 'Просрочено' : 'Запланировано';
+      const status = row.completed ? 'Выполнено' : row.equipment_retired ? 'Прибор заменён' : row.due < now ? 'Просрочено' : 'Запланировано';
       card.append(el('h3', row.title), el('p', row.branch_name + ' · ' + row.kind_name),
         el('p', formatDay(row.due) + ' · ' + row.assignee + ' · ' + status));
+      if (row.equipment != null) {
+        const caption = el('p');
+        const device = el('a', row.equipment_name + ' · ' + row.equipment_inventory);
+        device.href = '#equipment-view/' + row.equipment;
+        caption.append(device);
+        card.append(caption);
+      }
+      if (row.recipient && canEdit() && !row.equipment_retired) {
+        let mail = 'Почта · отправка по сроку';
+        if (row.reminder_error) mail = row.reminder_attempts >= 3 ? 'Почта · попытки отправки исчерпаны' : 'Почта · ошибка, отправка будет повторена';
+        else if (row.reminder_sent) mail = 'Почта · письмо принято SMTP';
+        else if (row.completed) mail = 'Почта · работа завершена';
+        else if (!session().emailReminders) mail = 'Почта · требуется настройка SMTP';
+        card.append(el('p', mail, 'muted'));
+      }
       if (row.notes) card.append(el('p', row.notes));
-      if (canEdit()) card.append(button(row.completed ? 'Вернуть в план' : 'Отметить выполненной', async event => {
+      if (canEdit() && !row.equipment_retired) card.append(button(row.completed ? 'Вернуть в план' : 'Отметить выполненной', async event => {
         const control = event.currentTarget;
         control.disabled = true;
         try { await request('/api/work/' + row.id, post({ completed: !row.completed })); await renderWork(); }
@@ -394,25 +411,60 @@ export function setupManagement({ request, getNetwork, refresh, fill, getSession
     $('work-list').replaceChildren(...(items.length ? items : [el('p', 'На выбранные даты работ нет.')]));
   }
   function showWorkError(error) { $('work-reminders').textContent = error.message; }
+  function emailOptions() {
+    const selected = Boolean(work.elements.recipient.value);
+    $('work-email-days').hidden = !selected;
+    work.elements.reminder_days.disabled = !selected;
+  }
+  async function workChoices(preselected) {
+    const current = work.elements.branch.value;
+    const version = ++workChoicesVersion;
+    const [items, recipients] = current ? await Promise.all([
+      request('/api/equipment'), request('/api/work/recipients?' + new URLSearchParams({ branch: current }))
+    ]) : [[], []];
+    if (version !== workChoicesVersion) return;
+    fill(work.elements.equipment, [['', 'Работа по отделению'], ...items.filter(item => String(item.branch) === current && !item.retired)
+      .map(item => [item.id, item.name + ' · ' + item.inventory])]);
+    if (preselected) work.elements.equipment.value = String(preselected);
+    fill(work.elements.recipient, [['', 'Без письма'], ...recipients.map(item => [item.login, item.name + ' · ' + item.login])]);
+    $('work-email-hint').textContent = !session().emailReminders ? 'Для отправки требуется SMTP. Можно заранее выбрать получателя.'
+      : recipients.length ? 'Письмо отправляется перед сроком и при просрочке.' : 'Сотрудник с доступом к ОПС должен указать почту и включить письма в настройках.';
+    emailOptions();
+  }
+  work.elements.branch.addEventListener('change', () => workChoices().catch(showWorkError));
+  work.elements.recipient.addEventListener('change', emailOptions);
   $('work-month').addEventListener('change', () => { scheduledDay = ''; renderWork().catch(showWorkError); });
   $('work-clear').addEventListener('click', () => { scheduledDay = ''; renderWork().catch(showWorkError); });
-  async function anOperationsPage() {
+  async function anOperationsPage(filters) {
     $('work-month').value ||= today().slice(0, 7);
     work.hidden = !canEdit();
     fill(work.elements.branch, branches());
     await loadDictionary();
     fill(work.elements.kind, dictOptions('work'));
-    if (workDraft) {
+    let preselected;
+    if (canEdit() && /^\d+$/.test(filters.get('equipment'))) {
+      const device = await request('/api/equipment/' + filters.get('equipment'));
+      if (!device.retired) {
+        preselected = device.id;
+        workDraft = undefined;
+        work.elements.branch.value = device.branch;
+        work.elements.kind.value = 'maintenance';
+        if (!work.elements.due.value) work.elements.due.value = today();
+      }
+    } else if (workDraft) {
       work.elements.branch.value = workDraft.branch;
       work.elements.title.value = workDraft.title;
       work.elements.kind.value = 'maintenance';
       work.elements.notes.value = workDraft.notes;
       work.elements.due.value = today();
     }
-    await renderWork();
+    await Promise.all([renderWork(), canEdit() ? workChoices(preselected) : Promise.resolve()]);
   }
   formAction(work, async (values, status) => {
     values.branch = Number(values.branch);
+    values.equipment = values.equipment ? Number(values.equipment) : null;
+    values.recipient ||= null;
+    if (values.recipient) values.reminder_days = Number(values.reminder_days);
     if (workDraft && String(values.branch) === workDraft.branch && values.title === workDraft.title) values.source = workDraft.source;
     await request('/api/work', post(values));
     $('work-month').value = values.due.slice(0, 7);
@@ -420,7 +472,7 @@ export function setupManagement({ request, getNetwork, refresh, fill, getSession
     workDraft = undefined;
     work.reset();
     status.textContent = 'Работа запланирована.';
-    await renderWork();
+    await Promise.all([renderWork(), workChoices()]);
   });
 
   function showDictionaries() {
@@ -526,7 +578,7 @@ export function setupManagement({ request, getNetwork, refresh, fill, getSession
     async navigate(route, branchId, onRoute, filters) {
       if (route === 'analytics-view') await analyses(branchId, onRoute, filters);
       if (route === 'network-review-view') await reviewPage(filters);
-      if (route === 'operations-view') await anOperationsPage();
+      if (route === 'operations-view') await anOperationsPage(filters);
       if (route === 'settings-view') await settings();
       if (route === 'branch-view') await branchFields(branchId);
       if (route === 'new-branch-view' || route === 'edit-branch-view') await loadDictionary();

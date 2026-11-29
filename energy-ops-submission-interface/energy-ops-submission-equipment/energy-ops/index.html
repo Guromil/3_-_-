@@ -211,7 +211,7 @@
       </section>
     </section>
     <section id="operations-view" data-view hidden>
-      <h1>Календарь эксплуатации</h1>
+      <div class="intro"><h1>Календарь эксплуатации</h1><a class="primary-link" href="#equipment-view">Оборудование</a></div>
       <div class="split-layout">
         <section class="panel">
           <div class="intro"><h2>Календарь</h2><label>Месяц<input type="month" id="work-month"></label></div>
@@ -223,14 +223,38 @@
         <form class="panel editor" id="work-form">
           <h2>Новая работа</h2>
           <label>Отделение<select name="branch" required></select></label>
+          <label>Прибор<select name="equipment"><option value="">Работа по отделению</option></select></label>
           <label>Вид работы<select name="kind" required></select></label>
           <label>Задача<input name="title" required maxlength="150"></label>
           <label>Срок<input name="due" type="date" required></label>
           <label>Исполнитель<input name="assignee" required maxlength="120"></label>
           <label>Примечание<textarea name="notes" rows="3" maxlength="1000"></textarea></label>
+          <details class="editor-extras" id="work-email-options">
+            <summary>Почтовое напоминание</summary>
+            <div class="editor-extra-fields">
+              <label>Получатель письма<select name="recipient"><option value="">Без письма</option></select></label>
+              <label id="work-email-days" hidden>За сколько дней напомнить<input name="reminder_days" type="number" min="0" max="30" value="3" step="1"></label>
+              <p class="muted" id="work-email-hint"></p>
+            </div>
+          </details>
           <p role="status"></p><button>Добавить работу</button>
         </form>
       </div>
+    </section>
+    <section id="equipment-view" data-view hidden>
+      <div class="intro"><h1 id="equipment-heading">Оборудование</h1><div class="actions">
+        <a href="#operations-view" id="equipment-calendar-link">Календарь работ</a><button type="button" id="equipment-add" hidden>Добавить прибор</button>
+      </div></div>
+      <p id="equipment-message" role="status"></p>
+      <div id="equipment-catalog">
+        <div class="panel filters">
+          <label>Отделение<select id="equipment-branch"></select></label>
+          <label>Статус<select id="equipment-status"><option value="active">В эксплуатации</option><option value="all">Все приборы</option><option value="retired">Заменённые</option></select></label>
+          <label>Поиск<input type="search" id="equipment-search" placeholder="Название, номер или модель"></label>
+        </div>
+        <div id="equipment-results"></div>
+      </div>
+      <div id="equipment-card" hidden></div>
     </section>
     <section id="settings-view" data-view hidden>
       <h1>Справочники и доступ</h1>
@@ -346,6 +370,8 @@
           <p class="muted">Сводки показываются на главной странице.</p>
           <label class="inline-check"><input type="checkbox" name="work">Работы и просроченные задачи</label>
           <label class="inline-check"><input type="checkbox" name="anomalies">Аномалии потребления</label>
+          <label class="inline-check"><input type="checkbox" name="emailWork">Напоминания о назначенных работах на почту</label>
+          <p class="muted" id="email-preferences-hint"></p>
           <p role="status"></p><button>Сохранить настройки</button>
         </form>
         <div class="preferences-side">
@@ -475,7 +501,7 @@
             <h2>Об отделении</h2>
             <img id="branch-photo" alt="Фото отделения" hidden>
             <dl id="detail-info" class="facts"></dl>
-            <div class="actions"><button id="edit-branch" type="button">Редактировать</button><a id="branch-documents" href="#documents-view">Документация</a><a id="branch-billing" href="#reconciliation-view">Сверить квитанцию</a><a id="branch-analytics" href="#analytics-view">Проверить аномалии</a></div>
+            <div class="actions"><button id="edit-branch" type="button">Редактировать</button><a id="branch-documents" href="#documents-view">Документация</a><a id="branch-billing" href="#reconciliation-view">Сверить квитанцию</a><a id="branch-analytics" href="#analytics-view">Проверить аномалии</a><a id="branch-equipment" href="#equipment-view">Оборудование</a></div>
           </section>
         </div>
         <details class="resource-stats" id="branch-stats">
@@ -558,6 +584,24 @@
   <datalist id="benchmark-heating"><option value="Центральное"><option value="Автономное газовое"><option value="Электрическое"><option value="Тепловой насос"><option value="Смешанное"></datalist>
   <datalist id="benchmark-buildings"><option value="Кирпич, типовое утепление"><option value="Панельное, типовое утепление"><option value="Отдельное здание, утеплённое"><option value="Встроенное помещение"><option value="Модульное здание"></datalist>
   <datalist id="benchmark-hours"><option value="40" label="5 дней по 8 часов"><option value="54" label="6 дней по 9 часов"><option value="84" label="7 дней по 12 часов"><option value="168" label="Круглосуточно"></datalist>
+  <dialog id="equipment-dialog">
+    <form id="equipment-form" class="editor">
+      <h2 id="equipment-form-title">Добавить прибор</h2>
+      <label id="equipment-edit-branch">Отделение<select name="branch" required></select></label>
+      <label>Тип оборудования<select name="kind" required></select></label>
+      <label>Название прибора<input name="name" required maxlength="120"></label>
+      <div class="equipment-pair">
+        <label>Инвентарный номер<input name="inventory" required maxlength="80"></label>
+        <label>Серийный номер<input name="serial" maxlength="80"></label>
+        <label>Модель<input name="model" maxlength="120"></label>
+        <label>Место установки<input name="location" maxlength="160"></label>
+      </div>
+      <label><span id="equipment-date-label">Дата установки</span><input type="date" name="installed"></label>
+      <label id="equipment-reason" hidden>Причина замены<textarea name="reason" maxlength="500" rows="2"></textarea></label>
+      <label>Примечание<textarea name="notes" maxlength="1000" rows="2"></textarea></label>
+      <p role="status"></p><div class="actions"><button id="equipment-submit">Сохранить прибор</button><button type="button" id="equipment-close" class="secondary-button">Отмена</button></div>
+    </form>
+  </dialog>
   <dialog id="region-dialog">
     <form id="region-form">
       <h2>Добавить регион</h2>

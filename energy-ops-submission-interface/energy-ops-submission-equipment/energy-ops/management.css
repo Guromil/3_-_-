@@ -21,6 +21,17 @@
 .calendar-day small { display: block; font-size: .65rem; line-height: .8; color: inherit; }
 .work-item { margin: .55rem 0; }
 .work-item p { white-space: pre-line; }
+.equipment-pair, .equipment-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .65rem; }
+.equipment-cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); }
+.equipment-cards a { font-weight: 650; }
+.equipment-cards p { margin: .35rem 0; }
+.equipment-card { max-width: 75rem; }
+.equipment-card .split-layout { margin-bottom: .9rem; }
+.equipment-history, .equipment-works { margin-top: .9rem; }
+.equipment-history li + li { margin-top: .45rem; }
+.equipment-card [data-status] { color: #36546c; font-weight: 650; }
+.equipment-card [data-status=retired] { color: #873c16; }
+#equipment-dialog { width: min(94vw, 38rem); }
 #custom-field-values { display: grid; gap: .65rem; }
 #import-results { margin-top: 1rem; }
 #sign-out { font-size: .85rem; }

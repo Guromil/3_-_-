@@ -1,6 +1,6 @@
-import { validDay } from './operations.mjs';
+import { validDay, validMailAddress } from './operations.mjs';
 
-const defaultPreferences = { font: 'system', size: 'normal', theme: 'light', work: true, anomalies: true };
+const defaultPreferences = { font: 'system', size: 'normal', theme: 'light', work: true, anomalies: true, emailWork: false };
 const emptyProfile = { nickname: '', email: '', social: [], birthday: '', position: '', photo: '' };
 
 export function initAccountDetails(db) {
@@ -54,10 +54,13 @@ export function saveAccountProfile(db, account, body, today) {
   }
 }
 
-export function savePreferences(db, login, { font, size, theme, work, anomalies }) {
+export function savePreferences(db, login, { font, size, theme, work, anomalies, emailWork = false }) {
   if (!['system', 'arial', 'serif', 'mono'].includes(font) || !['small', 'normal', 'large'].includes(size) ||
-      theme !== 'light' || typeof work !== 'boolean' || typeof anomalies !== 'boolean') throw new Error('Проверьте настройки отображения и уведомлений.');
-  const preferences = { font, size, theme, work, anomalies };
+      theme !== 'light' || [work, anomalies, emailWork].some(value => typeof value !== 'boolean')) throw new Error('Проверьте настройки отображения и уведомлений.');
+  if (emailWork && !validMailAddress(db.prepare("SELECT json_extract(profile,'$.email') AS email FROM account_details WHERE login=?").get(login)?.email)) {
+    throw new Error('Сначала укажите адрес для напоминаний в личном кабинете.');
+  }
+  const preferences = { font, size, theme, work, anomalies, emailWork };
   db.prepare(`INSERT INTO account_details (login,preferences) VALUES (?,?) ON CONFLICT(login) DO UPDATE SET preferences=excluded.preferences`)
     .run(login, JSON.stringify(preferences));
   return preferences;

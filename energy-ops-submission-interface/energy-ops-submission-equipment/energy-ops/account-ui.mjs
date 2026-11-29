@@ -63,7 +63,10 @@ export function setupAccount({ request, getSession, getNetwork, encodePhoto, onP
     if (!details) return;
     const { account, roles } = getSession();
     for (const field of ['font', 'size', 'theme']) preferences.elements.namedItem(field).value = details.preferences[field];
-    for (const field of ['work', 'anomalies']) preferences.elements.namedItem(field).checked = details.preferences[field];
+    for (const field of ['work', 'anomalies', 'emailWork']) preferences.elements.namedItem(field).checked = details.preferences[field];
+    $('email-preferences-hint').textContent = getSession().emailReminders
+      ? 'Письма приходят на почту из личного кабинета, если вас выбрали получателем в работе.'
+      : 'Для отправки писем требуется SMTP. Адрес получателя берётся из личного кабинета.';
     $('settings-account-name').textContent = [account.login, roles[account.role]].join(' · ');
   }
 
@@ -80,7 +83,7 @@ export function setupAccount({ request, getSession, getNetwork, encodePhoto, onP
       const upcoming = new Date(date + 'T00:00:00Z');
       upcoming.setUTCDate(upcoming.getUTCDate() + 7);
       const end = upcoming.toISOString().slice(0, 10);
-      const open = rows.filter(row => !row.completed);
+      const open = rows.filter(row => !row.completed && !row.equipment_retired);
       const late = open.filter(row => row.due < date).length;
       const soon = open.filter(row => row.due >= date && row.due <= end).length;
       return late || soon ? link('Работы · просрочено ' + late + ', на ближайшую неделю ' + soon, '#operations-view') : null;
@@ -123,6 +126,7 @@ export function setupAccount({ request, getSession, getNetwork, encodePhoto, onP
   bind(preferences, async values => {
     values.work = Boolean(values.work);
     values.anomalies = Boolean(values.anomalies);
+    values.emailWork = Boolean(values.emailWork);
     details.preferences = await request('/api/preferences', post(values));
     applyAppearance();
     return 'Настройки сохранены.';

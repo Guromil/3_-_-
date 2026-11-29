@@ -104,6 +104,26 @@ test('authorized demo: benchmarking, transactional import, work and branch permi
   const created = (await json('/api/work', post(order, operations))).data;
   assert.equal((await json('/api/work', post(order, admin))).data.id, created.id);
   assert.equal((await json('/api/work/' + created.id, post({ completed: true }, operations))).status, 200);
+  const equipment = (await json('/api/equipment', { headers: { Cookie: employee } })).data;
+  assert.ok(equipment.length && equipment.every(item => item.branch === site.id));
+  const foreign = await json('/api/equipment', post({ branch: other.id, kind: 'heat_meter', name: 'Прибор другого ОПС', inventory: 'OTHER-01' }, operations));
+  assert.equal(foreign.status, 201);
+  assert.equal((await json('/api/equipment/' + foreign.data.id, { headers: { Cookie: employee } })).status, 403);
+  assert.equal((await json('/api/equipment', post({ branch: site.id, kind: 'heat_meter', name: 'Прибор', inventory: 'READONLY' }, director))).status, 403);
+  assert.equal((await json('/api/work', post({ ...order, source: null, equipment: foreign.data.id }, operations))).status, 400);
+  const ownEquipment = equipment[0];
+  const service = await json('/api/work', post({ ...order, title: 'Проверка прибора', source: null, equipment: ownEquipment.id }, operations));
+  assert.equal(service.status, 201);
+  assert.equal((await json('/api/work/' + service.data.id, post({ completed: true }, operations))).status, 200);
+  assert.ok((await json('/api/equipment/' + ownEquipment.id, { headers: { Cookie: admin } })).data.events
+    .some(row => row.work === service.data.id && row.action === 'completed'));
+  const replacement = await json('/api/equipment/' + ownEquipment.id + '/replacement', post({ kind: 'heat_meter', name: 'Новый теплосчётчик',
+    inventory: ownEquipment.inventory, date: '2026-10-15', reason: 'Замена после поверки' }, operations));
+  assert.equal(replacement.status, 201);
+  const retired = (await json('/api/equipment/' + ownEquipment.id, { headers: { Cookie: admin } })).data;
+  assert.equal(retired.successor.id, replacement.data.id);
+  assert.ok(retired.works.some(row => row.id === service.data.id));
+  assert.equal((await json('/api/work/' + service.data.id, post({ completed: false }, operations))).status, 400);
   const meter = scoped.meters.find(item => item.resource === 'electric');
   const rows = [['meter', 'day', 'value'], [meter.id, '2026-12-01', meter.latest + 100]];
   const excel = await workbook(rows, 'xlsx');
@@ -147,7 +167,7 @@ test('registration scopes accounts, stores personal preferences and revokes sess
   const profile = { fullName: 'Тестовый Пользователь', nickname: 'Профиль', position: 'Инженер', birthday: '1990-01-02',
     email: 'profile@example.test', social: ['https://example.test/profile'] };
   assert.equal((await request('/api/me', { cookie, method: 'POST', body: profile })).data.fullName, profile.fullName);
-  const preferences = { font: 'serif', size: 'large', theme: 'light', work: false, anomalies: true };
+  const preferences = { font: 'serif', size: 'large', theme: 'light', work: false, anomalies: true, emailWork: false };
   assert.deepEqual((await request('/api/preferences', { cookie, method: 'POST', body: preferences })).data, preferences);
   const recollected = (await request('/api/me', { cookie })).data;
   assert.deepEqual(recollected.profile, { ...profile, photo: '' });

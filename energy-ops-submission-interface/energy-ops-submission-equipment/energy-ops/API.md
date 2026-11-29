@@ -19,6 +19,8 @@
 | `GET /api/branches/{id}/forecast?resource=heat&month=2026-10-01&hdd=350&reduction=10` | Базовый и сценарный прогноз |
 | `GET /api/branches/{id}/effect?before=2024-12-01&after=2025-12-01&months=3` | Сравнение тепла до и после работ по погодозависимому ориентиру |
 | `GET /api/work` | Календарь и журнал работ |
+| `GET /api/equipment` | Действующие и заменённые приборы в доступных отделениях |
+| `GET /api/equipment/{id}` | Карточка прибора, работы, история отметок и связанные карточки замены |
 | `GET /api/dictionaries` | Справочники и определения пользовательских полей |
 
 В сводке `previous` задаёт первый день более раннего месяца. По умолчанию сравнение идёт с предыдущим месяцем. `region` ограничивает строки выбранным регионом в пределах роли. `scope=region` ограничивает группу аналогов регионом и в сводке, и в запросе к карточке анализа. Поля `actual` и `estimate` разделяют фактический и расчётный расход. Для демобазы `GET /api/demo/next-month.csv` выдаёт пример следующего месяца по доступным счётчикам.
@@ -26,11 +28,14 @@
 ## Работы и настройки
 
 - `POST /api/me` сохраняет поля `fullName`, `nickname`, `position`, `birthday`, `email`, массив `social` со ссылками HTTPS и необязательное фото JPEG в виде URL данных. Почта и ссылки сохраняются локально.
-- `POST /api/preferences` принимает `{"font":"system","size":"normal","theme":"light","work":true,"anomalies":true}`. Варианты шрифта `system`, `arial`, `serif`, `mono`. Размеры `small`, `normal`, `large`.
+- `POST /api/preferences` принимает `{"font":"system","size":"normal","theme":"light","work":true,"anomalies":true,"emailWork":false}`. Варианты шрифта `system`, `arial`, `serif`, `mono`. Размеры `small`, `normal`, `large`. Для включения писем требуется адрес в профиле.
 - `POST /api/password` принимает `{"current":"…","password":"…"}`. После успешной проверки сервер прекращает все сессии этой учётной записи.
 
 - `POST /api/work` создаёт работу. Пример тела `{"branch":4,"kind":"calibration","title":"Поверить теплосчётчик","due":"2026-12-01","assignee":"Инженер ОПС"}`.
+- Поле `equipment` привязывает работу к действующему прибору выбранного отделения. Поля `recipient` и `reminder_days` задают логин получателя и число дней до срока. `GET /api/work/recipients?branch=4` возвращает имена и логины допустимых получателей с включённой почтой.
 - `POST /api/work/{id}` принимает `{"completed":true}` для отметки выполнения и `false` для возврата в план.
+- `POST /api/equipment` создаёт прибор по полям `branch`, `kind`, `name`, `inventory`, `model`, `serial`, `location`, `installed`, `notes`. Обязательны первые четыре. `POST /api/equipment/{id}` обновляет карточку действующего прибора в её отделении.
+- `POST /api/equipment/{id}/replacement` принимает параметры нового прибора и поля `date` и `reason`. Создаётся новая карточка, прежняя получает статус замены. Работы остаются у исходного прибора.
 - `POST /api/branches/{id}/context` сохраняет `{"month":"2026-10-01","hdd":350,"visitors":2200,"visitor_source":"visitors"}`. `hdd` — градусо-сутки отопления с общей для группы базовой температурой. При `visitor_source=operations` поле `visitors` означает число обслуженных операций. Для пропущенных `hdd` и `visitors` передавайте `null`.
 - `GET /api/branches/{id}/custom` возвращает значения пользовательских полей по кодам. `POST` по тому же пути обновляет значения полей карточки.
 

@@ -4,6 +4,7 @@ import { createConsumptionSort, createComparison, createPrintView, formatDay, sh
 import { setupManagement } from './management.mjs';
 import { setupBilling } from './billing-ui.mjs';
 import { setupAccount } from './account-ui.mjs';
+import { setupEquipment } from './equipment-ui.mjs';
 
 const byId = id => document.getElementById(id);
 const filters = ['region', 'type'].map(byId);
@@ -206,6 +207,7 @@ function renderDetail(id, params = new URLSearchParams()) {
   byId('branch-documents').href = '#documents-view/' + branch.id;
   byId('branch-analytics').href = '#analytics-view/' + branch.id;
   byId('branch-billing').href = '#reconciliation-view/' + branch.id;
+  byId('branch-equipment').href = '#equipment-view?branch=' + branch.id;
   byId('edit-branch').hidden = !canEdit();
   byId('tariff-tools').hidden = !canEdit();
   fill(byId('stats-resource'), [['', 'Все ресурсы'], ...network.resources.map(resource => [resource.id, resource.name])]);
@@ -259,7 +261,8 @@ function showView() {
   document.body.classList.toggle('print-document', active.id === 'documents-view');
   const tab = ['branch-view', 'edit-branch-view', 'new-branch-view'].includes(active.id) ? 'registry-view'
     : active.id === 'network-review-view' ? 'analytics-view' : active.id === 'reconciliation-view' ? 'documents-view'
-      : active.id === 'exchange-view' ? 'overview' : active.id === 'worker-view' ? 'account-view' : active.id;
+      : active.id === 'exchange-view' ? 'overview' : active.id === 'worker-view' ? 'account-view'
+        : active.id === 'equipment-view' ? 'operations-view' : active.id;
   for (const link of document.querySelectorAll('#navigation a, #top-navigation a')) {
     if (link.hash === '#' + tab) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -271,6 +274,7 @@ function showView() {
   if (active.id === 'welcome-view') accountUI.welcome();
   if (active.id === 'account-view') accountUI.showProfile();
   if (active.id === 'preferences-view') accountUI.showSettings();
+  if (active.id === 'equipment-view') inventory.show(id, new URLSearchParams(search), () => !active.hidden);
   if (active.id === 'branch-view') renderDetail(id, new URLSearchParams(search));
   if (active.id === 'edit-branch-view') renderEditor(id);
   if (active.id === 'documents-view') renderPrint(id);
@@ -598,6 +602,7 @@ const renderPrint = createPrintView(() => network, fill, displayPlan, request);
 const loadTariffForm = setupTariff({ getBranch: selectedBranch, getNetwork: () => network, request, refresh, fill, renderStats });
 const management = setupManagement({ request, getNetwork: () => network, refresh, fill, getSession: () => session });
 const billing = setupBilling({ request, getNetwork: () => network, fill, getSession: () => session, prepareImage: prepareReadingImage });
+const inventory = setupEquipment({ request, getNetwork: () => network, fill, canEdit });
 const accountUI = setupAccount({ request, getNetwork: () => network, getSession: () => session, encodePhoto: readFloorImage,
   onProfileSaved(name) { session.account.name = name; },
   async onPasswordChanged() {

@@ -13,13 +13,15 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-if not exist "node_modules\tesseract.js\package.json" (
+if not exist "node_modules\tesseract.js\package.json" goto install
+if exist "node_modules\nodemailer\package.json" goto launch
+:install
   call npm.cmd ci
   if errorlevel 1 (
     echo Dependency installation failed. Check the npm output above.
     pause
     exit /b 1
   )
-)
+:launch
 node server.mjs --demo --open
 if errorlevel 1 pause

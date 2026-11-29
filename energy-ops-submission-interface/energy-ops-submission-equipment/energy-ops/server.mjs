@@ -8,10 +8,12 @@ import { recognizeReading } from './ocr.mjs';
 import { benchmark, chargeAlerts, compareHeatEffect, demoReviewReadings, explainWithLocalModel, forecast, initAnalytics, regionalReview,
   saveBenchmark, saveMonth, seedBenchmark, seedDemoReviewContext } from './analytics.mjs';
 import { importReadings, parseReadings, workbook } from './exchange.mjs';
-import { addWork, createDictionaryItem, createField, getDictionaries, initOperations, saveFieldValues, setCompleted, validDay, workList } from './operations.mjs';
+import { addWork, createDictionaryItem, createField, getDictionaries, initOperations, reminderRecipients, saveFieldValues, setCompleted, validDay, workList } from './operations.mjs';
 import { branchScope, changePassword, closeSession, createAccount, hasAdministrator, initRoles, openSession, readAccount, roles, seedAccounts } from './roles.mjs';
 import { initReconciliation, reconcileBill, reconciliationHistory } from './reconciliation.mjs';
 import { accountDetails, initAccountDetails, saveAccountProfile, savePreferences } from './account.mjs';
+import { equipmentCard, equipmentList, replaceEquipment, saveEquipment, seedEquipment } from './equipment.mjs';
+import { smtpTransport, startReminders } from './reminders.mjs';
 
 const demo = process.argv.includes('--demo');
 const host = process.env.ENERGY_HOST || '127.0.0.1';
@@ -20,8 +22,8 @@ const secureCookie = process.env.ENERGY_SESSION_SECURE === '1';
 const sessionCookie = demo ? 'energy_demo_session' : 'energy_session';
 const db = openStore(process.env.ENERGY_DB || fileURLToPath(new URL(demo ? './energy.sqlite' : './workspace.sqlite', import.meta.url)));
 initAnalytics(db);
-initOperations(db);
 initRoles(db);
+initOperations(db);
 initAccountDetails(db);
 initReconciliation(db);
 if (demo) {
@@ -31,10 +33,14 @@ if (demo) {
   seedDemoReviewContext(db);
   syncRegions(db);
   const branch = db.prepare("SELECT id FROM branches WHERE name='ОПС Кедровое'").get().id;
-  addWork(db, { branch, kind: 'calibration', title: 'Поверка теплосчётчика', due: '2026-12-01', assignee: 'Инженер ОПС',
+  const planned = addWork(db, { branch, kind: 'calibration', title: 'Поверка теплосчётчика', due: '2026-12-01', assignee: 'Инженер ОПС',
     notes: 'Учебная задача', source: 'demo-calibration' });
+  seedEquipment(db, branch, planned);
 }
 if (demo || process.env.ENERGY_ADMIN_PASSWORD || !localOnly) seedAccounts(db, demo, process.env.ENERGY_ADMIN_PASSWORD);
+let sendReminder;
+try { sendReminder = smtpTransport(process.env); }
+catch (error) { console.error(error.message); }
 function registrationMode(req) {
   if (demo) return 'demo';
   const hostHeader = req.headers.host ?? '';
@@ -58,6 +64,7 @@ const staticFiles = {
   '/management.mjs': ['management.mjs', 'text/javascript'],
   '/billing-ui.mjs': ['billing-ui.mjs', 'text/javascript'],
   '/account-ui.mjs': ['account-ui.mjs', 'text/javascript'],
+  '/equipment-ui.mjs': ['equipment-ui.mjs', 'text/javascript'],
   '/management.css': ['management.css', 'text/css']
 };
 
@@ -115,7 +122,8 @@ const server = createServer(async (req, res) => {
     const account = readAccount(db, req, sessionCookie);
     if (req.method === 'GET' && pathname === '/api/session') {
       res.setHeader('Cache-Control', 'no-store');
-      return respond(200, { account, requireAuth: true, registration: registrationMode(req), demo, roles, assistant: Boolean(process.env.ENERGY_OLLAMA_MODEL) });
+      return respond(200, { account, requireAuth: true, registration: registrationMode(req), demo, roles,
+        emailReminders: Boolean(sendReminder), assistant: Boolean(process.env.ENERGY_OLLAMA_MODEL) });
     }
     if (req.method === 'POST' && pathname === '/api/session') {
       if (!allowAttempt('login:' + req.socket.remoteAddress, 20)) return respond(429, { error: 'Слишком много попыток. Подождите минуту.' });
@@ -182,6 +190,28 @@ const server = createServer(async (req, res) => {
     if (branchManagement && !allowed.has(Number(branchManagement[1]))) return deny();
     if (req.method === 'GET' && pathname === '/api/dictionaries') return respond(200, getDictionaries(db));
     if (req.method === 'GET' && pathname === '/api/work') return respond(200, workList(db, allowed));
+    if (req.method === 'GET' && pathname === '/api/work/recipients') {
+      const branch = Number(searchParams.get('branch'));
+      if (!configure || !allowed.has(branch)) return deny();
+      return respond(200, reminderRecipients(db, branch).map(({ login, name }) => ({ login, name })));
+    }
+    const equipmentPath = /^\/api\/equipment(?:\/(\d+)(\/replacement)?)?$/.exec(pathname);
+    if (equipmentPath) {
+      const id = equipmentPath[1] ? Number(equipmentPath[1]) : null;
+      const replacement = Boolean(equipmentPath[2]);
+      const device = id != null ? db.prepare('SELECT branch FROM equipment WHERE id=?').get(id) : null;
+      if (id != null && (!device || !allowed.has(device.branch))) return deny();
+      if (req.method === 'GET' && !replacement) {
+        return respond(200, id == null ? equipmentList(db, allowed) : equipmentCard(db, id));
+      }
+      if (req.method !== 'POST') return respond(405, { error: 'Метод не поддерживается.' });
+      if (!configure) return deny();
+      const input = JSON.parse(await readBytes(req, 16000));
+      const branch = device?.branch ?? input.branch;
+      if (!allowed.has(branch)) return deny();
+      const saved = replacement ? replaceEquipment(db, id, input, account.name) : saveEquipment(db, branch, input, account.name, id);
+      return respond(replacement || id == null ? 201 : 200, { id: saved });
+    }
     if (req.method === 'GET' && chargeReport) {
       const branch = Number(chargeReport[1]);
       if (!allowed.has(branch)) return deny();
@@ -291,7 +321,7 @@ const server = createServer(async (req, res) => {
       } else if (task) {
         const order = db.prepare('SELECT branch FROM work_orders WHERE id=?').get(Number(task[1]));
         if (!order || !allowed.has(order.branch)) return deny();
-        setCompleted(db, Number(task[1]), payload.completed);
+        setCompleted(db, Number(task[1]), payload.completed, account.name);
       } else {
         const branch = Number(branchManagement[1]);
         if (branchManagement[2] === 'benchmark') saveBenchmark(db, branch, payload);
@@ -473,6 +503,7 @@ const server = createServer(async (req, res) => {
 server.listen(Number(process.env.ENERGY_PORT || 3010), host, () => {
   const url = 'http://127.0.0.1:' + server.address().port + '/';
   console.log('Energy Ops: ' + url);
+  startReminders(db, sendReminder);
   if (process.platform === 'win32' && process.argv.includes('--open')) {
     const browser = spawn('explorer.exe', [url], { stdio: 'ignore', windowsHide: true });
     browser.on('error', () => console.log('Open this address in your browser: ' + url));

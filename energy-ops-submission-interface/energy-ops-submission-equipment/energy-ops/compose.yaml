@@ -1,0 +1,17 @@
+services:
+  energy:
+    build: .
+    ports:
+      - "127.0.0.1:${ENERGY_PUBLIC_PORT:-3010}:3010"
+    volumes:
+      - energy-data:/data
+    environment:
+      ENERGY_SMTP_HOST: ${ENERGY_SMTP_HOST:-}
+      ENERGY_SMTP_PORT: ${ENERGY_SMTP_PORT:-}
+      ENERGY_SMTP_SECURITY: ${ENERGY_SMTP_SECURITY:-}
+      ENERGY_SMTP_FROM: ${ENERGY_SMTP_FROM:-}
+      ENERGY_SMTP_USER: ${ENERGY_SMTP_USER:-}
+      ENERGY_SMTP_PASSWORD: ${ENERGY_SMTP_PASSWORD:-}
+    restart: unless-stopped
+volumes:
+  energy-data:
