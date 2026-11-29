@@ -138,7 +138,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .meter-choice > div { display: flex; flex-wrap: wrap; gap: 12px; }
 .meter-choice label { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; }
 .meter-choice input { width: 17px; min-height: 0; height: 17px; margin: 0; accent-color: var(--accent); }
-.branch-meter-list { display:flex;flex-wrap:wrap;gap:8px 22px;margin:12px 0;padding-left:20px; }
+.branch-meter-list { display:flex;flex-wrap:wrap;gap:8px 22px;margin:12px 0;padding:0;list-style:none; }
 .record-panel:has(.branch-form) { margin-bottom: 16px; }
 .feature-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:16px; margin-bottom:16px; align-items:start; }
 .section-stack { display:grid;gap:16px; }
