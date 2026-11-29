@@ -1,0 +1,6 @@
+image: node:24-bookworm-slim
+
+test:
+  script:
+    - npm ci
+    - npm test

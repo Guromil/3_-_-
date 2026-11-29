@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Энергоэффективность ОПС</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/management.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <script>
+    if (location.protocol === 'file:') {
+      const message = document.createElement('aside');
+      message.id = 'local-launch-help';
+      message.innerHTML = '<h1>Сначала запустите сервер</h1><p>Распакуйте архив и запустите <strong>start-demo.cmd</strong> в папке <strong>energy-ops</strong>. Понадобится Node.js 22.18 или новее.</p><p>После запуска откройте <a href="http://127.0.0.1:3010/">http://127.0.0.1:3010/</a>.</p>';
+      const style = document.createElement('style');
+      style.textContent = 'body > :not(#local-launch-help) { display: none !important }';
+      document.body.style.cssText = 'font:16px system-ui;max-width:44rem;margin:3rem auto;padding:1rem;color:#152c3f';
+      document.head.append(style);
+      document.body.append(message);
+    }
+  </script>
+  <header class="topbar">
+    <button id="menu-toggle" type="button" aria-controls="navigation" aria-expanded="false" aria-label="Меню разделов" hidden>☰</button>
+    <a class="brand" href="#welcome-view">Энергоэффективность ОПС</a>
+    <nav id="top-navigation" class="top-navigation" aria-label="Основные разделы" hidden>
+      <a href="#overview">Потребление сети</a><a href="#registry-view">Реестр</a><a href="#documents-view">Документация</a>
+      <a href="#analytics-view">Аналитика</a><a href="#operations-view">Эксплуатация</a>
+    </nav>
+    <span id="database-label">Рабочая база</span>
+  </header>
+  <button id="drawer-backdrop" type="button" aria-label="Закрыть меню" tabindex="-1" hidden></button>
+  <nav id="navigation" aria-label="Все разделы" class="navigation" hidden>
+    <div class="drawer-heading"><a id="worker-link" href="#account-view">Личный кабинет</a><button id="drawer-close" type="button" aria-label="Закрыть навигацию" class="secondary-button">×</button></div>
+    <a href="#overview">Потребление сети</a>
+    <a href="#registry-view">Реестр</a>
+    <a href="#compare-view">Сравнение</a>
+    <a href="#documents-view">Документация</a>
+    <a href="#analytics-view">Аналитика</a>
+    <a href="#operations-view">Эксплуатация</a>
+    <a href="#settings-view" id="settings-link">Справочники и доступ</a>
+    <a href="#preferences-view" class="drawer-settings">Настройки</a>
+  </nav>
+  <main>
+    <p id="error" role="alert"></p>
+    <section id="sign-in-view" data-view hidden>
+      <h1>Вход в сервис</h1>
+      <p id="auth-message" role="status"></p>
+      <form class="panel editor compact-form" id="sign-in-form">
+        <label>Логин<input name="login" autocomplete="username" required></label>
+        <label>Пароль<input type="password" name="password" autocomplete="current-password" required></label>
+        <p role="alert"></p><div class="actions"><button>Войти</button><button type="button" id="demo-login" class="secondary-button" hidden>Войти в демо</button></div>
+        <details id="demo-login-hint" hidden><summary>Доступ к демо по ролям</summary><p>Логины employee, director, operations, regional, admin. Пароль Energy-demo-2026.</p></details>
+      </form>
+      <button id="show-registration" class="secondary-button" type="button" hidden>Зарегистрироваться</button>
+      <form class="panel editor compact-form" id="register-form" hidden>
+        <h2 id="registration-title">Регистрация</h2>
+        <label>ФИО<input name="name" autocomplete="name" required maxlength="120"></label>
+        <label>Логин<input name="login" autocomplete="username" pattern="[a-z][a-z0-9_.\-]{2,39}" required maxlength="40"></label>
+        <label>Пароль<input name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" required></label>
+        <p class="muted">Логин от 3 символов латиницей, пароль от 12 символов.</p>
+        <p role="alert"></p><div class="actions"><button>Создать аккаунт</button><button type="button" id="show-login" class="secondary-button">Уже есть аккаунт</button></div>
+      </form>
+    </section>
+    <section id="welcome-view" data-view hidden>
+      <div class="welcome-banner"><h1 id="welcome-title">Добро пожаловать</h1><p>Управляйте потреблением ресурсов и эксплуатацией отделений почтовой связи.</p></div>
+      <div class="panel welcome-notices" id="welcome-notices" hidden aria-live="polite"></div>
+      <div class="welcome-sections" aria-label="Разделы сервиса">
+        <a href="#overview"><strong>Потребление сети</strong><span>Показания, расход и стоимость ресурсов</span></a>
+        <a href="#registry-view"><strong>Реестр</strong><span>Отделения, карточки и планы помещений</span></a>
+        <a href="#compare-view"><strong>Сравнение</strong><span>Сопоставление отделений и периодов</span></a>
+        <a href="#documents-view"><strong>Документация</strong><span>Отчёты, паспорта объектов и сверка квитанций</span></a>
+        <a href="#analytics-view"><strong>Аналитика</strong><span>Аномалии потребления и обзор регионов</span></a>
+        <a href="#operations-view"><strong>Эксплуатация</strong><span>Календарь работ и статусы задач</span></a>
+        <a href="#settings-view" id="welcome-dictionaries" hidden><strong>Справочники и доступ</strong><span>Типы отделений, ресурсы и учётные записи</span></a>
+        <a href="#account-view"><strong>Личный кабинет</strong><span>Профиль и контакты</span></a>
+        <a href="#preferences-view"><strong>Настройки</strong><span>Оформление, безопасность и уведомления</span></a>
+      </div>
+    </section>
+    <div id="overview" data-view hidden>
+    <div class="intro"><h1>Потребление сети</h1><div class="actions">
+      <a href="#exchange-view">Импорт и выгрузка</a><a href="#reconciliation-view">Сверить квитанцию</a><button id="new-reading">Внести показание</button>
+    </div></div>
+      <form class="panel network-filters" id="network-filters" aria-label="Фильтры потребления">
+        <label>Отделение<select name="branch"></select></label><label>Регион<select name="region"></select></label>
+        <label>Ресурс<select name="resource"></select></label><label>Окончание периода с<input type="date" name="from"></label>
+        <label>Окончание периода по<input type="date" name="to"></label><button type="reset" class="secondary-button">Сбросить</button>
+      </form>
+      <p id="network-filter-status" role="status"></p>
+      <div class="table-scroll network-table" tabindex="0" aria-label="Таблица потребления">
+        <table>
+          <thead><tr>
+            <th><button data-sort="name" type="button">Отделение</button></th>
+            <th><button data-sort="resource" type="button">Ресурс</button></th>
+            <th class="numeric">Расход</th>
+            <th><button data-sort="day" type="button">Период</button></th>
+            <th class="numeric">Стоимость</th>
+          </tr></thead>
+          <tbody id="intervals"></tbody>
+        </table>
+      </div>
+      <p id="network-empty" hidden>В базе пока нет отделений. <a href="#new-branch-view">Добавить отделение</a></p>
+    </div>
+    <section id="registry-view" data-view hidden>
+      <div class="intro"><h1>Реестр отделений</h1><div class="actions">
+        <button type="button" class="secondary-button" data-add-region>Добавить регион</button>
+        <a class="primary-link" href="#new-branch-view">Добавить отделение</a>
+      </div></div>
+      <div class="filters">
+        <label>Регион<select id="region"></select></label>
+        <label>Тип отделения<select id="type"></select></label>
+      </div>
+      <div id="registry" class="summary"></div>
+    </section>
+    <section id="exchange-view" data-view hidden>
+      <a href="#overview" class="back-link">К потреблению сети</a><h1>Импорт и выгрузка</h1>
+      <div class="split-layout">
+        <form class="panel editor" id="import-form">
+          <h2>Импорт показаний</h2>
+          <p>Первая строка: meter, day, value. Дата в формате ГГГГ-ММ-ДД. До 2000 записей в CSV или XLSX.</p>
+          <div class="actions"><a href="/api/export?format=xlsx&amp;kind=template">Шаблон XLSX</a><a href="/api/export?format=csv&amp;kind=meters">Номера счётчиков</a><a id="demo-next-month" href="/api/demo/next-month.csv" hidden>Ноябрь 2026 · демо CSV</a></div>
+          <label>Файл<input name="file" type="file" accept=".csv,.xlsx" required></label>
+          <div class="actions"><button value="preview">Проверить файл</button><button value="commit" id="import-save" disabled>Сохранить показания</button></div>
+          <p role="status"></p>
+        </form>
+        <section class="panel"><h2>Выгрузка потребления</h2>
+          <div class="actions"><a class="primary-link" href="/api/export?format=xlsx">Скачать XLSX</a><a href="/api/export?format=csv">Скачать CSV</a></div>
+        </section>
+      </div>
+      <div id="import-results"></div>
+    </section>
+    <section id="analytics-view" data-view hidden>
+      <div class="intro"><h1>Аномалии потребления</h1><a class="primary-link" id="review-link" href="#network-review-view">Сводка по регионам</a></div>
+      <form class="panel analytics-filter" id="benchmark-query">
+        <label>Отделение<select name="branch" required></select></label>
+        <label>Ресурс<select name="resource" required></select></label>
+        <label>Месяц<input type="month" name="month" required></label>
+        <label>Группа аналогов<select name="scope"><option value="network">Доступная сеть</option><option value="region">Свой регион</option></select></label>
+        <button>Рассчитать</button>
+      </form>
+      <div id="benchmark-result" aria-live="polite"></div>
+      <details class="panel analysis-guide"><summary>Как заполнить данные для анализа</summary>
+        <ol>
+          <li>Выберите ОПС, ресурс и месяц с показаниями на начало и конец периода. Для октября это 1 октября и 1 ноября.</li>
+          <li>Укажите климат, отопление, здание и оборудование. Выбирайте одинаковые формулировки для ОПС с одинаковыми условиями. Для рабочего графика 09:00–18:00 с понедельника по субботу укажите 54 часа в неделю.</li>
+          <li>Для тепла сложите положительные разницы между базовой и средней наружной температурой за каждый день. Например, при базе +18 °C и уличной температуре +8 °C один день даёт 10 °C·сут. Используйте общую базу для аналогов. Для потока возьмите количество посетителей или операций за тот же месяц.</li>
+        </ol>
+      </details>
+      <div class="split-layout" id="benchmark-tools">
+        <details class="panel"><summary>Параметры сравнения ОПС</summary>
+          <form class="editor" id="benchmark-profile">
+            <label>Климатическая группа<input name="climate" list="benchmark-climates" required placeholder="Например, Холодный"></label>
+            <label>Тип отопления<input name="heat_source" list="benchmark-heating" required placeholder="Например, Центральное"></label>
+            <label>Категория здания<input name="building" list="benchmark-buildings" required placeholder="Например, Кирпич, типовое утепление"></label>
+            <label>Оборудование<select name="equipment" required></select></label>
+            <label>Часов работы в неделю<input name="weekly_hours" list="benchmark-hours" type="number" min="0.1" max="168" step=".1" required placeholder="Например, 54"></label>
+            <p role="status"></p><button>Сохранить параметры</button>
+          </form>
+        </details>
+        <details class="panel"><summary>Погода и посещаемость за месяц</summary>
+          <form class="editor" id="benchmark-context">
+            <label>Градусо-сутки отопления, °C·сут<input name="hdd" type="number" min="0" max="4000" step="any"></label>
+            <label>Источник оценки потока<select name="visitor_source"><option value="visitors">Учёт посетителей</option><option value="operations">Число обслуженных операций</option></select></label>
+            <label>Количество за месяц<input name="visitors" type="number" min="0" max="10000000" step="1"></label>
+            <p>Вводите итог за выбранный месяц. При отсутствии данных оставьте поле пустым.</p>
+            <p role="status"></p><button>Сохранить за выбранный месяц</button>
+          </form>
+        </details>
+      </div>
+      <details class="panel"><summary>Прогноз и сценарий экономии</summary>
+        <form class="editor compact-form" id="forecast-form">
+          <p>Прогноз опирается на тот же месяц прошлого года. Для тепла учитывается разница в погоде.</p>
+          <label>Ожидаемые градусо-сутки<input name="hdd" type="number" min="0" max="4000" step="any"></label>
+          <label>Снижение расхода, %<input name="reduction" type="number" min="0" max="100" step="any" value="10" required></label>
+          <button>Рассчитать сценарий</button><p role="status"></p>
+        </form>
+      </details>
+      <details class="panel"><summary>Расход тепла до и после работ</summary>
+        <form class="editor compact-form" id="effect-form">
+          <label>Первый месяц периода до работ<input name="before" type="month" required></label>
+          <label>Первый месяц периода после работ<input name="after" type="month" required></label>
+          <label>Месяцев в каждом периоде<input name="months" type="number" min="3" max="12" value="3" required></label>
+          <button>Сравнить периоды</button><p role="status"></p>
+        </form>
+      </details>
+      <details class="panel"><summary>ИИ-ассистент по выбранному анализу</summary>
+        <form class="editor compact-form" id="assistant-form">
+          <label>Вопрос по расчёту<textarea name="question" required maxlength="600" rows="3"></textarea></label>
+          <button>Спросить ассистента</button><p role="status"></p>
+        </form>
+      </details>
+    </section>
+    <section id="network-review-view" data-view hidden>
+      <div class="intro"><h1>Сводка по регионам</h1><a id="review-detail-link" href="#analytics-view">Детальный анализ</a></div>
+      <form class="panel analytics-filter" id="review-query">
+        <label>Ресурс<select name="resource" required></select></label>
+        <label>Месяц<input type="month" name="month" required></label>
+        <label>Месяц сравнения<input type="month" name="previous"></label>
+        <label>Регион<select name="region"></select></label>
+        <button>Обновить сводку</button>
+      </form>
+      <div id="review-regions" class="review-regions" aria-label="Сводка по регионам"></div>
+      <section class="panel review-table-panel">
+        <div class="intro"><h2>Отделения</h2><label>Показывать<select id="review-filter">
+          <option value="all">Все отделения</option><option value="alerts">Аномалии</option><option value="gaps">Требуются данные</option>
+        </select></label></div>
+        <p id="review-status" role="status"></p>
+        <div id="review-table"></div>
+        <p class="help">Место 1 означает наибольший удельный расход в группе аналогов региона. Динамика места отображается при одинаковом составе группы. Аномалии отсортированы по оценке стоимости превышения.</p>
+      </section>
+    </section>
+    <section id="operations-view" data-view hidden>
+      <h1>Календарь эксплуатации</h1>
+      <div class="split-layout">
+        <section class="panel">
+          <div class="intro"><h2>Календарь</h2><label>Месяц<input type="month" id="work-month"></label></div>
+          <div id="work-calendar"></div>
+          <div class="actions"><button type="button" class="secondary-button" id="work-clear">Показать весь месяц</button></div>
+          <p id="work-reminders" role="status"></p>
+          <div id="work-list"></div>
+        </section>
+        <form class="panel editor" id="work-form">
+          <h2>Новая работа</h2>
+          <label>Отделение<select name="branch" required></select></label>
+          <label>Вид работы<select name="kind" required></select></label>
+          <label>Задача<input name="title" required maxlength="150"></label>
+          <label>Срок<input name="due" type="date" required></label>
+          <label>Исполнитель<input name="assignee" required maxlength="120"></label>
+          <label>Примечание<textarea name="notes" rows="3" maxlength="1000"></textarea></label>
+          <p role="status"></p><button>Добавить работу</button>
+        </form>
+      </div>
+    </section>
+    <section id="settings-view" data-view hidden>
+      <h1>Справочники и доступ</h1>
+      <div class="split-layout">
+        <div class="panel editor">
+          <h2>Справочники</h2>
+          <form class="editor" id="dictionary-form">
+            <label>Справочник<select name="kind"><option value="building">Типы отделений</option><option value="equipment">Оборудование</option><option value="resource">Ресурсы</option><option value="work">Виды работ</option></select></label>
+            <label>Название<input name="label" required maxlength="100"></label>
+            <label>Код<input name="key" required pattern="[a-z0-9_]{2,35}" placeholder="Например, night_light"></label>
+            <label id="dictionary-unit" hidden>Единица измерения<input name="unit" maxlength="20"></label>
+            <p role="status"></p><button>Добавить в справочник</button>
+          </form>
+          <ul id="dictionary-list"></ul>
+        </div>
+        <div class="panel editor">
+          <h2>Пользовательские поля</h2>
+          <form class="editor" id="field-form">
+            <label>Название<input name="label" required maxlength="100"></label>
+            <label>Тип<select name="kind"><option value="text">Текст</option><option value="number">Число</option><option value="date">Дата</option><option value="boolean">Да / нет</option></select></label>
+            <p role="status"></p><button>Добавить поле карточки</button>
+          </form>
+          <ul id="field-list"></ul>
+        </div>
+      </div>
+      <form class="panel editor compact-form" id="account-form" hidden>
+        <h2>Добавить учётную запись</h2>
+        <label>Имя<input name="name" required></label>
+        <label>Логин<input name="login" required pattern="[a-z][a-z0-9_.\-]{2,39}" autocomplete="off"></label>
+        <label>Начальный пароль<input name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" required></label>
+        <label>Роль<select name="role"></select></label>
+        <label id="account-branch">Отделение<select name="branch"></select></label>
+        <label id="account-region">Регион<select name="region"></select></label>
+        <p role="status"></p><button>Создать учётную запись</button>
+      </form>
+    </section>
+    <section id="new-branch-view" data-view hidden>
+      <a class="back-link" href="#registry-view">К реестру</a>
+      <div class="intro editor-heading"><h1>Добавить отделение</h1><button type="submit" form="branch-form">Создать отделение</button></div>
+      <form id="branch-form" class="split-layout editor-layout">
+        <p class="editor-error" role="alert"></p>
+        <section class="panel plan-panel"><h2>Планировка</h2><div id="new-plan-canvas" class="editor-canvas"></div></section>
+        <div class="editor panel">
+        <h2>Свойства</h2>
+        <div id="new-plan"></div>
+        <details class="editor-extras" open>
+        <summary>Данные отделения</summary>
+        <div class="editor-extra-fields">
+        <label>Название<input name="name" required></label>
+        <div class="plan-inputs">
+          <div class="region-field">
+            <label>Регион<select name="region" required></select></label>
+            <button type="button" class="secondary-button" data-add-region>Добавить регион</button>
+          </div>
+          <label>Тип отделения<input name="type" list="branch-types" placeholder="Выберите или введите свой тип" maxlength="200" required></label>
+        </div>
+        <label>Адрес<input name="address" required></label>
+        <div class="plan-inputs">
+          <label>Площадь, м²<input name="area" type="number" min="0.01" step="any" required></label>
+          <label>Этажность<input name="floors" type="number" min="1" max="24" value="1" required></label>
+        </div>
+        <label>Рабочие часы<input name="hours" list="branch-hours" maxlength="200" required></label>
+        <label>Ответственный<input name="contact" list="branch-contacts" maxlength="200" required></label>
+        </div>
+        </details>
+        <details class="editor-extras">
+        <summary>Условия эксплуатации</summary>
+        <div class="editor-extra-fields">
+          <label>Климат<input name="climate" list="branch-climates" maxlength="200"></label>
+          <label>Когда работают освещение и оборудование<input name="power_hours" list="branch-power-hours" maxlength="200"></label>
+          <label>В помещении<select name="comfort"><option value="">Не указано</option><option>Жарко</option><option>Комфортно</option><option>Холодно</option><option>Зависит от зоны</option></select></label>
+          <label>Температура, °C<input name="temperature" type="number" min="-50" max="70" step="0.1"></label>
+          <label>Другие условия<textarea name="notes" maxlength="1000" rows="3"></textarea></label>
+        </div>
+        </details>
+        </div>
+      </form>
+    </section>
+    <section id="account-view" data-view hidden>
+      <div class="intro"><h1>Личный кабинет</h1><a href="#preferences-view">Настройки аккаунта</a></div>
+      <div class="split-layout account-layout">
+        <aside class="panel account-summary">
+          <img id="account-photo-preview" class="account-avatar" alt="Фото профиля" hidden>
+          <div id="account-initials" class="account-avatar account-initials" aria-hidden="true"></div>
+          <h2 id="account-display-name">Профиль</h2><p id="account-role"></p><p id="account-handle"></p>
+          <a href="#worker-view" id="work-profile-link" hidden>Рабочий профиль и мои показания</a>
+        </aside>
+        <form class="panel editor" id="account-form-profile">
+          <h2>Личные данные</h2>
+          <label>ФИО<input name="fullName" autocomplete="name" maxlength="120" required></label>
+          <label>Никнейм<input name="nickname" autocomplete="nickname" maxlength="40"></label>
+          <div class="account-fields">
+            <label>Дата рождения<input name="birthday" autocomplete="bday" type="date" min="1900-01-01"></label>
+            <label>Должность<input name="position" autocomplete="organization-title" maxlength="120"></label>
+          </div>
+          <label>Почта <span class="muted">По желанию</span><input name="email" type="email" autocomplete="email" maxlength="254"></label>
+          <label>Соцсети <span class="muted">По желанию, одна ссылка https:// на строку</span><textarea name="social" rows="3" maxlength="1255"></textarea></label>
+          <label>Фото профиля<input name="photo" type="file" accept="image/jpeg,image/png,image/webp"></label>
+          <label class="inline-check" id="account-remove-photo" hidden><input type="checkbox" name="removePhoto">Убрать текущее фото</label>
+          <p role="status"></p><button>Сохранить профиль</button>
+        </form>
+      </div>
+    </section>
+    <section id="preferences-view" data-view hidden>
+      <h1>Настройки</h1>
+      <div class="preferences-layout">
+        <form class="panel editor" id="preferences-form">
+          <h2>Оформление</h2>
+          <label>Шрифт<select name="font"><option value="system">Системный</option><option value="arial">Arial</option><option value="serif">Georgia</option><option value="mono">Courier New</option></select></label>
+          <label>Размер текста<select name="size"><option value="small">Компактный</option><option value="normal">Стандартный</option><option value="large">Крупный</option></select></label>
+          <label>Тема<select name="theme"><option value="light">Светлая</option></select></label>
+          <h2>Уведомления</h2>
+          <p class="muted">Сводки показываются на главной странице.</p>
+          <label class="inline-check"><input type="checkbox" name="work">Работы и просроченные задачи</label>
+          <label class="inline-check"><input type="checkbox" name="anomalies">Аномалии потребления</label>
+          <p role="status"></p><button>Сохранить настройки</button>
+        </form>
+        <div class="preferences-side">
+          <section class="panel editor" id="account-settings">
+            <h2>Аккаунт</h2><p id="settings-account-name"></p>
+            <div class="actions"><a href="#account-view">Изменить профиль</a><button id="sign-out" type="button" class="secondary-button">Выйти</button></div>
+          </section>
+          <form class="panel editor" id="password-form">
+            <h2>Безопасность</h2>
+            <label>Текущий пароль<input type="password" name="current" autocomplete="current-password" maxlength="128" required></label>
+            <label>Новый пароль<input type="password" name="password" autocomplete="new-password" minlength="12" maxlength="128" required></label>
+            <label>Повторите новый пароль<input type="password" name="confirm" autocomplete="new-password" minlength="12" maxlength="128" required></label>
+            <p class="muted">После смены пароля потребуется войти заново на всех устройствах.</p>
+            <p role="status"></p><button>Сменить пароль</button>
+          </form>
+        </div>
+      </div>
+    </section>
+    <section id="worker-view" data-view hidden>
+      <a href="#account-view" class="back-link">К личному кабинету</a>
+      <h1>Кабинет работника</h1>
+      <p id="worker-message" role="status"></p>
+      <div class="split-layout worker-layout">
+        <section class="panel" id="worker-tools" hidden>
+          <h2>Моё отделение</h2>
+          <dl id="worker-facts" class="facts"></dl>
+          <div class="actions"><button id="worker-reading" type="button">Внести показание</button><a id="worker-branch-link" href="#registry-view">Карточка отделения</a></div>
+        </section>
+        <form id="worker-form" class="editor panel">
+          <h2>Профиль работника</h2>
+          <label>Имя и фамилия<input name="name" autocomplete="name" maxlength="120" required></label>
+          <label>Должность<input name="position" autocomplete="organization-title" maxlength="120" required></label>
+          <label>Моё отделение<select name="branch" required></select></label>
+          <div class="actions"><button type="submit">Сохранить профиль</button></div>
+        </form>
+      </div>
+      <section id="worker-journal" hidden>
+        <h2>Мои показания</h2>
+        <div class="table-scroll" tabindex="0" aria-label="Мои показания"><table>
+          <thead><tr><th>Дата</th><th>Отделение</th><th>Счётчик</th><th>Показание</th></tr></thead>
+          <tbody id="worker-readings"></tbody>
+        </table></div>
+      </section>
+    </section>
+    <section id="compare-view" data-view hidden>
+      <h1>Сравнение ОПС и периодов</h1>
+      <div class="panel compare-options">
+        <div class="filters">
+          <label>Режим<select id="compare-mode"><option value="branches">Два отделения</option><option value="periods">Периоды одного отделения</option></select></label>
+          <label>Ресурс<select id="compare-resource"></select></label>
+          <label><span id="compare-a-label">Первое отделение</span><select id="compare-a"></select></label>
+          <label id="compare-b-label">Второе отделение<select id="compare-b"></select></label>
+        </div>
+        <div class="compare-dates">
+          <fieldset><legend id="compare-period-label">Общий период</legend><div class="date-pair"><label>С<input type="date" id="compare-a-from"></label><label>По<input type="date" id="compare-a-to"></label></div></fieldset>
+          <fieldset id="compare-second-period" hidden><legend>Второй период</legend><div class="date-pair"><label>С<input type="date" id="compare-b-from"></label><label>По<input type="date" id="compare-b-to"></label></div></fieldset>
+        </div>
+      </div>
+      <div id="compare-result"></div>
+    </section>
+    <section id="documents-view" data-view hidden>
+      <div class="intro"><h1>Документация</h1><a class="primary-link" href="#reconciliation-view">Сверить квитанцию</a></div>
+      <div class="panel document-controls">
+        <label>Отделение<select id="print-branch"></select></label>
+        <label>Документ<select id="print-type"><option value="passport">Планировка и условия эксплуатации</option><option value="charges">Отчёт по начислениям</option></select></label>
+        <div id="print-period" class="date-pair" hidden>
+          <label>С<input id="print-from" type="date"></label>
+          <label>По<input id="print-to" type="date"></label>
+        </div>
+        <button id="print-button" type="button">Распечатать</button>
+      </div>
+      <p id="print-message" role="status"></p>
+      <article id="print-sheet" aria-label="Предпросмотр документа" hidden></article>
+    </section>
+    <section id="reconciliation-view" data-view hidden>
+      <div class="intro"><h1>Сверка с поставщиком</h1><a href="#documents-view">К документации</a></div>
+      <div class="panel billing-toolbar">
+        <label>Отделение<select id="billing-branch"></select></label>
+        <button id="billing-demo" type="button" class="secondary-button" hidden>Заполнить демопример</button>
+      </div>
+      <p id="billing-empty" hidden>Добавьте отделение, чтобы сверить квитанцию.</p>
+      <div class="split-layout" id="billing-screen" hidden>
+        <form class="panel editor" id="billing-form">
+          <h2>Квитанция поставщика</h2>
+          <label>Счётчик<select name="meter" required></select></label>
+          <p class="muted" id="billing-unit"></p>
+          <div class="billing-pair">
+            <label>Поставщик<input name="supplier" required maxlength="120"></label>
+            <label>Номер документа<input name="reference" required maxlength="120"></label>
+            <label>Дата начального замера<input name="starts" type="date" required></label>
+            <label>Дата конечного замера<input name="ends" type="date" required></label>
+          </div>
+          <details class="billing-photo">
+            <summary>Распознать фото квитанции</summary>
+            <label>Фото квитанции<input id="billing-photo" type="file" accept="image/*"></label>
+            <button id="billing-ocr" type="button" class="secondary-button" disabled>Распознать</button>
+            <p id="billing-ocr-status" role="status"></p>
+            <details id="billing-ocr-text" hidden><summary>Распознанный текст</summary><pre id="billing-ocr-output"></pre></details>
+          </details>
+          <div class="billing-pair">
+            <label>Начальное показание<input name="previous" type="number" min="0" step=".000001"></label>
+            <label>Конечное показание<input name="current" type="number" min="0" step=".000001"></label>
+            <label>Расход из квитанции<input name="volume" type="number" min="0" step=".000001"></label>
+            <label>Тариф, ₽ за единицу<input name="tariff" type="number" min="0" step=".01"></label>
+            <label>Начислено за ресурс, ₽<input name="amount" type="number" min="0" step=".01" required></label>
+          </div>
+          <p class="muted">Укажите расход или оба показания. Для сравнения начислений берите сумму за ресурс без долга, пени и перерасчётов.</p>
+          <div class="actions"><button id="billing-compare">Сверить</button><button id="billing-save" class="secondary-button" disabled>Сохранить сверку</button></div>
+          <p id="billing-form-status" role="status"></p>
+        </form>
+        <section class="panel billing-result" aria-label="Результат сверки">
+          <h2>Результат сверки</h2><div id="billing-result" aria-live="polite"><p>После проверки здесь появятся данные учёта и расхождения с квитанцией.</p></div>
+        </section>
+      </div>
+      <section class="panel billing-history" id="billing-history" hidden>
+        <h2>Журнал сверок</h2><div id="billing-entries"></div>
+      </section>
+    </section>
+    <section id="branch-view" data-view hidden>
+      <a class="back-link" href="#registry-view">К реестру</a>
+      <div class="intro"><h1 id="detail-name">Карточка отделения</h1><label>Отделение<select id="detail-branch"></select></label></div>
+      <p id="no-branch" hidden>В рабочей базе пока нет отделений. <a href="#new-branch-view">Добавить первое отделение</a>.</p>
+      <div id="branch-detail" hidden>
+        <div class="split-layout branch-panels">
+          <section class="panel plan-panel"><h2>Планировка</h2><div id="detail-plan" class="branch-plan"></div></section>
+          <section class="panel">
+            <h2>Об отделении</h2>
+            <img id="branch-photo" alt="Фото отделения" hidden>
+            <dl id="detail-info" class="facts"></dl>
+            <div class="actions"><button id="edit-branch" type="button">Редактировать</button><a id="branch-documents" href="#documents-view">Документация</a><a id="branch-billing" href="#reconciliation-view">Сверить квитанцию</a><a id="branch-analytics" href="#analytics-view">Проверить аномалии</a></div>
+          </section>
+        </div>
+        <details class="resource-stats" id="branch-stats">
+          <summary>Статистика по ресурсам</summary>
+          <div class="filters">
+            <label>Ресурс<select id="stats-resource"></select></label>
+            <label>С<input type="date" id="stats-from"></label>
+            <label>По<input type="date" id="stats-to"></label>
+          </div>
+          <p>Расход рассчитан по интервалам, целиком входящим в выбранный период.</p>
+          <div id="detail-stats" class="summary"></div>
+          <h3>Расход по интервалам</h3>
+          <div class="table-scroll" tabindex="0" aria-label="Расход по интервалам">
+            <table><thead><tr><th>Ресурс</th><th>С</th><th>По</th><th>Начальное</th><th>Конечное</th><th>Расход</th><th>На м²</th><th>Тариф</th><th>Стоимость</th></tr></thead><tbody id="detail-intervals"></tbody></table>
+          </div>
+          <h3>Журнал показаний</h3>
+          <div class="table-scroll" tabindex="0" aria-label="Журнал показаний">
+            <table><thead><tr><th>Дата</th><th>Счётчик</th><th>Показание</th></tr></thead><tbody id="detail-readings"></tbody></table>
+          </div>
+          <details id="tariff-tools"><summary>Задать тариф для региона</summary>
+            <form id="tariff-form" class="editor">
+              <label>Ресурс<select name="resource" required></select></label>
+              <label>Действует с<input type="date" name="starts" required></label>
+              <label>Цена за единицу ресурса, ₽<input type="number" min="0" step="0.01" name="rate" required></label>
+              <p role="status"></p><button>Добавить тариф</button>
+            </form>
+          </details>
+        </details>
+        <details class="resource-stats" id="branch-custom" hidden><summary>Дополнительные поля</summary>
+          <form class="editor compact-form" id="custom-field-form"><div id="custom-field-values"></div><p role="status"></p><button>Сохранить поля</button></form>
+        </details>
+      </div>
+    </section>
+    <section id="edit-branch-view" data-view hidden>
+        <a class="back-link" id="editor-back" href="#registry-view">К карточке отделения</a>
+        <div class="intro editor-heading"><h1 id="editor-title">Редактирование отделения</h1><button type="submit" form="profile-form">Сохранить карточку</button></div>
+        <form id="profile-form" class="split-layout editor-layout">
+          <p class="editor-error" role="alert"></p>
+          <section class="panel plan-panel"><h2>Планировка</h2><div id="profile-plan-canvas" class="editor-canvas"></div></section>
+          <div class="editor panel">
+          <h2>Свойства</h2>
+          <div id="profile-plan"></div>
+          <details class="editor-extras">
+          <summary>Основные сведения и фото</summary>
+          <div class="editor-extra-fields">
+            <label>Название<input name="name" maxlength="200" required></label>
+            <div class="region-field">
+              <label>Регион<select name="region" required></select></label>
+              <button type="button" class="secondary-button" data-add-region>Добавить регион</button>
+            </div>
+            <label>Тип отделения<input name="type" list="branch-types" placeholder="Выберите или введите свой тип" maxlength="200" required></label>
+            <label>Адрес<input name="address" maxlength="200" required></label>
+            <label>Площадь, м²<input name="area" type="number" min="0.01" step="any" required></label>
+            <label>Ответственный<input name="contact" list="branch-contacts" maxlength="200" required></label>
+            <label>Фото отделения<input name="photo" type="file" accept="image/jpeg,image/png,image/webp"></label>
+            <label>Убрать текущее фото<input name="remove_photo" type="checkbox"></label>
+          </div>
+          </details>
+          <details class="editor-extras">
+          <summary>Условия эксплуатации</summary>
+          <div class="editor-extra-fields">
+          <label>Климат<input name="climate" list="branch-climates" maxlength="200" placeholder="Например, холодная зима и влажное лето"></label>
+          <label>Рабочие часы<input name="hours" list="branch-hours" required maxlength="200"></label>
+          <label>Когда работают освещение и оборудование<input name="power_hours" list="branch-power-hours" maxlength="200" placeholder="Например, освещение 08:30–19:30, сервер круглосуточно"></label>
+          <label>В помещении<select name="comfort"><option value="">Не указано</option><option>Жарко</option><option>Комфортно</option><option>Холодно</option><option>Зависит от зоны</option></select></label>
+          <label>Температура, °C<input name="temperature" type="number" min="-50" max="70" step="0.1"></label>
+          <label>Другие условия<textarea name="notes" maxlength="1000" rows="3"></textarea></label>
+          </div>
+          </details>
+          </div>
+        </form>
+    </section>
+  </main>
+  <datalist id="branch-types"></datalist>
+  <datalist id="branch-hours"></datalist>
+  <datalist id="branch-contacts"></datalist>
+  <datalist id="branch-climates"></datalist>
+  <datalist id="branch-power-hours"></datalist>
+  <datalist id="benchmark-climates"><option value="Холодный"><option value="Умеренный"><option value="Тёплый"></datalist>
+  <datalist id="benchmark-heating"><option value="Центральное"><option value="Автономное газовое"><option value="Электрическое"><option value="Тепловой насос"><option value="Смешанное"></datalist>
+  <datalist id="benchmark-buildings"><option value="Кирпич, типовое утепление"><option value="Панельное, типовое утепление"><option value="Отдельное здание, утеплённое"><option value="Встроенное помещение"><option value="Модульное здание"></datalist>
+  <datalist id="benchmark-hours"><option value="40" label="5 дней по 8 часов"><option value="54" label="6 дней по 9 часов"><option value="84" label="7 дней по 12 часов"><option value="168" label="Круглосуточно"></datalist>
+  <dialog id="region-dialog">
+    <form id="region-form">
+      <h2>Добавить регион</h2>
+      <label>Название региона<input name="name" maxlength="160" required></label>
+      <p role="alert"></p>
+      <div class="actions"><button type="submit">Сохранить регион</button><button type="button" data-close>Отмена</button></div>
+    </form>
+  </dialog>
+  <dialog id="reading-dialog">
+    <form id="reading-form">
+      <h2>Новое показание</h2>
+      <label>Счётчик<select name="meter" required></select></label>
+      <p id="previous"></p>
+      <label>Дата<input name="day" type="date" required></label>
+      <fieldset id="meter-photo">
+        <legend>Показание с фото</legend>
+        <label>Сделать снимок<input id="reading-camera" type="file" accept="image/*" capture="environment"></label>
+        <label>Выбрать готовое фото<input id="reading-photo" type="file" accept="image/*"></label>
+        <small>Снимите строку с цифрами крупным планом. Проверьте цифры и десятичный разделитель перед сохранением.</small>
+        <img id="reading-preview" alt="Фото показаний счётчика" hidden>
+        <div class="actions"><button id="recognize-reading" type="button" disabled>Распознать счётчик</button>
+          <button id="recognize-receipt" class="secondary-button" type="button" disabled>Распознать квитанцию</button></div>
+        <p id="photo-status" role="status"></p>
+        <details id="receipt-text" hidden><summary>Текст квитанции</summary><pre id="receipt-output"></pre></details>
+      </fieldset>
+      <label>Показание<input name="value" type="number" min="0" step="any" required></label>
+      <p role="alert"></p>
+      <div class="actions"><button type="button" data-close>Отмена</button><button>Сохранить</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,63 @@
+.compact-form { max-width: 36rem; }
+.analytics-filter {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.8rem), 1fr));
+  gap: .7rem; align-items: end; margin-bottom: 1rem;
+}
+.anomaly-panel { border-left: 4px solid #3d7383; margin-bottom: 1rem; }
+.anomaly-panel.has-anomaly { border-left-color: #bd651d; }
+.anomaly-metrics {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+  gap: .65rem; margin: 1rem 0;
+}
+.anomaly-metrics div { padding: .6rem .75rem; background: #eff5f8; border-radius: .4rem; }
+.anomaly-metrics dt { font-size: .9rem; color: var(--muted); }
+.anomaly-metrics dd { margin: .35rem 0 0; font-size: 1.25rem; font-weight: 680; }
+.anomaly-action { background: #fff3e8; padding: .85rem; border-radius: .45rem; margin: .85rem 0; }
+.peer-details summary, #benchmark-tools summary, #analytics-view > details summary { cursor: pointer; font-weight: 650; }
+.calendar-grid { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: .3rem; margin: .75rem 0; text-align: center; }
+.calendar-grid > span { color: var(--muted); font-size: .8rem; }
+.calendar-day { background: #edf4f9; color: #24475f; border-color: #dce7ee; padding: .25rem; position: relative; }
+.calendar-day[aria-pressed=true] { background: #175582; color: #fff; }
+.calendar-day small { display: block; font-size: .65rem; line-height: .8; color: inherit; }
+.work-item { margin: .55rem 0; }
+.work-item p { white-space: pre-line; }
+#custom-field-values { display: grid; gap: .65rem; }
+#import-results { margin-top: 1rem; }
+#sign-out { font-size: .85rem; }
+#branch-photo { width: 100%; max-height: 13rem; object-fit: cover; border-radius: .45rem; }
+#receipt-output { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 0; }
+.navigation { align-self: stretch; }
+.review-regions {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .75rem; margin: 0 0 1rem;
+}
+.review-card h2, .review-table-panel h2 { margin: 0; }
+.review-region-button {
+  padding: 0; border: 0; background: transparent; color: #175582; text-decoration: underline;
+  text-underline-offset: .16em; text-align: left; font: inherit;
+}
+.review-region-button:hover, .review-region-button:focus-visible { color: #112939; background: transparent; }
+.review-card dl { display: grid; grid-template-columns: 1fr 1fr; gap: .7rem; margin: .9rem 0 0; }
+.review-card dt, .review-card small, .review-cell small { color: var(--muted); }
+.review-card dd { margin: .2rem 0 0; font-weight: 680; }
+.review-cell { display: grid; gap: .2rem; }
+.review-estimate { padding: .7rem; border-radius: .45rem; background: #fff3e8; }
+.review-table-panel table { min-width: 57rem; }
+.review-table-panel th:first-child { min-width: 10rem; }
+.review-alert { display: inline-block; padding: .2rem .45rem; border-radius: .35rem; background: #fff3e8; color: #873c16; }
+.billing-toolbar { display: flex; align-items: end; flex-wrap: wrap; gap: .65rem; margin-bottom: 1rem; }
+.billing-toolbar label { flex: 0 1 23rem; }
+.billing-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .65rem; }
+.billing-pair label, #billing-form label { min-width: 0; }
+.billing-photo { border: 1px solid #d6e0e7; border-radius: .45rem; padding: .65rem; }
+.billing-photo summary, .billing-entry summary { cursor: pointer; }
+.billing-photo label { margin: .55rem 0; }
+.billing-photo pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.billing-result { align-self: start; }
+.billing-status { padding: .55rem .75rem; border-radius: .4rem; background: #edf4f9; color: #24475f; font-weight: 650; }
+.billing-status[data-state="mismatch"] { background: #fff3e8; color: #873c16; }
+.billing-status[data-state="match"] { background: #ebf6ed; color: #25643b; }
+.billing-history { margin-top: 1rem; }
+.billing-entry + .billing-entry { margin-top: .7rem; }
+.billing-entry { border-top: 1px solid #d6e0e7; padding-top: .55rem; }
+.billing-check-table { min-width: 33rem; }
+.billing-difference { color: #873c16; font-weight: 650; }
