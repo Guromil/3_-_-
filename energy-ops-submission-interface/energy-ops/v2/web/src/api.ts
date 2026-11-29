@@ -13,6 +13,7 @@ export type Branch = {
   name: string;
   code: string;
   type: string;
+  typeCode: string;
   address: string;
   area: string;
   floors: number;
@@ -74,15 +75,29 @@ export type Summary = {
 export type Work = {
   id: number; branch: string; title: string; due: string; completed: boolean;
   kind: string; kindName: string; assignee: string; notes: string;
+  recurrence: '' | 'weekly' | 'monthly'; reminder: '' | 'upcoming' | 'overdue';
 };
 
-export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function apiResponse(path: string, init?: RequestInit): Promise<Response> {
   const response = await fetch('/api/v1' + path, init);
   if (!response.ok) {
     const error = await response.json().catch(() => null) as { message?: string } | null;
     throw new Error(error?.message ?? 'Запрос не выполнен. Попробуйте ещё раз.');
   }
+  return response;
+}
+
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await apiResponse(path, init);
   return response.status === 204 ? undefined as T : response.json() as Promise<T>;
+}
+
+export async function requestPage<T>(path: string, params: URLSearchParams, page: number, size = 25) {
+  const query = new URLSearchParams(params);
+  query.set('limit', String(size));
+  query.set('offset', String(page * size));
+  const response = await apiResponse(path + '?' + query);
+  return { rows: await response.json() as T[], more: response.headers.get('X-Has-More') === 'true' };
 }
 
 export function post(body: unknown): RequestInit {

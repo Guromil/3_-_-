@@ -30,13 +30,17 @@ func main() {
 func run(ctx context.Context) error {
 	dbURL := os.Getenv("DATABASE_URL")
 	origin := os.Getenv("PUBLIC_ORIGIN")
-	password := os.Getenv("DEMO_PASSWORD")
-	demo := os.Getenv("ENERGY_MODE") != "work"
+	password := os.Getenv("ENERGY_TEST_PASSWORD")
+	mode := os.Getenv("ENERGY_MODE")
+	if mode != "" && mode != "work" && mode != "test" {
+		return errors.New("set ENERGY_MODE to work or test")
+	}
+	withFixtures := mode == "test"
 	if dbURL == "" || origin == "" {
 		return errors.New("set DATABASE_URL and PUBLIC_ORIGIN")
 	}
-	if demo && (len(password) < 12 || len(password) > 72) {
-		return errors.New("set DEMO_PASSWORD (12–72 bytes)")
+	if withFixtures && (len(password) < 12 || len(password) > 72) {
+		return errors.New("set ENERGY_TEST_PASSWORD (12–72 bytes)")
 	}
 	pool, err := pgxpool.New(ctx, dbURL)
 	if err != nil {
@@ -60,8 +64,8 @@ func run(ctx context.Context) error {
 	website, parseErr := url.Parse(origin)
 	local := parseErr == nil && net.ParseIP(hostName).IsLoopback() &&
 		(website.Hostname() == "localhost" || net.ParseIP(website.Hostname()).IsLoopback())
-	if demo {
-		if err := database.SeedDemo(startup, pool, password); err != nil {
+	if withFixtures {
+		if err := database.SeedFixtures(startup, pool, password); err != nil {
 			return err
 		}
 	} else {
@@ -80,7 +84,7 @@ func run(ctx context.Context) error {
 		}
 	}
 	api := httpapi.Server{DB: pool, Access: accounts, SecureCookie: os.Getenv("SECURE_COOKIE") == "1",
-		PublicOrigin: origin, Demo: demo, LocalSetup: !demo && local}
+		PublicOrigin: origin, LocalSetup: !withFixtures && local}
 	server := &http.Server{Addr: host, Handler: api.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 12 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
 	go func() {
 		<-ctx.Done()

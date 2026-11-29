@@ -12,21 +12,22 @@ import (
 )
 
 type Consumption struct {
-	BranchID int64   `json:"branchId"`
-	Branch   string  `json:"branch"`
-	Region   string  `json:"region"`
-	MeterID  int64   `json:"meterId"`
-	Resource string  `json:"resource"`
-	Name     string  `json:"name"`
-	Unit     string  `json:"unit"`
-	From     string  `json:"from"`
-	To       string  `json:"to"`
-	Start    string  `json:"startValue"`
-	End      string  `json:"endValue"`
-	Volume   string  `json:"volume"`
-	PerArea  string  `json:"perArea"`
-	Rate     *int64  `json:"rateKopecks"`
-	Amount   *string `json:"amount"`
+	BranchID   int64   `json:"branchId"`
+	Branch     string  `json:"branch"`
+	Region     string  `json:"region"`
+	MeterID    int64   `json:"meterId"`
+	Resource   string  `json:"resource"`
+	Name       string  `json:"name"`
+	Unit       string  `json:"unit"`
+	From       string  `json:"from"`
+	To         string  `json:"to"`
+	Start      string  `json:"startValue"`
+	End        string  `json:"endValue"`
+	Volume     string  `json:"volume"`
+	PerArea    string  `json:"perArea"`
+	Rate       *int64  `json:"rateKopecks"`
+	Amount     *string `json:"amount"`
+	RateChange *string `json:"rateChange"`
 }
 
 type Filter struct {
@@ -35,6 +36,8 @@ type Filter struct {
 	From, To              string
 	Limit                 int
 	WholeIntervals        bool
+	Sort, Direction       string
+	Offset                int
 }
 
 type Querier interface {
@@ -57,24 +60,32 @@ func Intervals(ctx context.Context, db Querier, actor access.Account, f Filter) 
 		SELECT t.branch,t.branch_name,t.region,t.meter,t.code,t.resource,t.unit,t.starts::text,t.day::text,
 			t.previous::text,t.value::text,
 			(t.value-t.previous)::text,round((t.value-t.previous)/t.area,6)::text,p.kopecks,
-			(round((t.value-t.previous)*p.kopecks)/100)::numeric(30,2)::text
+			(round((t.value-t.previous)*p.kopecks)/100)::numeric(30,2)::text, change.day
 		FROM readings_scoped t LEFT JOIN LATERAL (
-			SELECT z.kopecks FROM tariffs z WHERE z.region_id=t.region_id AND z.resource_code=t.code AND z.starts<=t.starts
-			AND NOT EXISTS(SELECT 1 FROM tariffs v WHERE v.region_id=t.region_id AND v.resource_code=t.code
-				AND v.starts>t.starts AND v.starts<t.day)
-			ORDER BY z.starts DESC LIMIT 1
+			SELECT interval_tariff(t.region_id,t.code,t.starts,t.day) AS kopecks
 		) p ON true
+		LEFT JOIN LATERAL (
+			SELECT min(starts)::text AS day FROM tariffs
+			WHERE p.kopecks IS NULL AND region_id=t.region_id AND resource_code=t.code
+			AND starts>t.starts AND starts<t.day
+		) change ON true
 		WHERE t.starts IS NOT NULL AND ($7::text='' OR
 			(CASE WHEN $10 THEN t.starts ELSE t.day END)>=NULLIF($7,'')::date)
-		ORDER BY t.day DESC,t.meter LIMIT $9
-	`, actor.RegionID, actor.BranchID, f.Branch, f.Region, f.Resource, f.Meter, f.From, f.To, f.Limit, f.WholeIntervals)
+		ORDER BY
+			CASE WHEN $12='branch' AND $13='ascending' THEN t.branch_name END,
+			CASE WHEN $12='branch' AND $13='descending' THEN t.branch_name END DESC,
+			CASE WHEN $12='name' AND $13='ascending' THEN t.resource END,
+			CASE WHEN $12='name' AND $13='descending' THEN t.resource END DESC,
+			CASE WHEN $12='to' AND $13='ascending' THEN t.day END,
+			t.day DESC,t.meter LIMIT $9 OFFSET $11
+	`, actor.RegionID, actor.BranchID, f.Branch, f.Region, f.Resource, f.Meter, f.From, f.To, f.Limit, f.WholeIntervals, f.Offset, f.Sort, f.Direction)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Consumption, error) {
 		var v Consumption
 		err := row.Scan(&v.BranchID, &v.Branch, &v.Region, &v.MeterID, &v.Resource, &v.Name, &v.Unit, &v.From, &v.To,
-			&v.Start, &v.End, &v.Volume, &v.PerArea, &v.Rate, &v.Amount)
+			&v.Start, &v.End, &v.Volume, &v.PerArea, &v.Rate, &v.Amount, &v.RateChange)
 		return v, err
 	})
 }
@@ -84,25 +95,6 @@ type Tariff struct {
 	Name     string `json:"name"`
 	From     string `json:"from"`
 	Kopecks  int64  `json:"kopecks"`
-}
-
-func DemoNovember(ctx context.Context, db *pgxpool.Pool, a access.Account) ([]Input, error) {
-	rows, err := db.Query(ctx, `
-		SELECT m.id,'2026-12-01',round(d.value+b.area*c.heating_degree_days*.000085*
-			CASE WHEN b.code='OPS-001' THEN 1.05 ELSE .94+(substring(b.code FROM 5)::int-1)*.024 END,3)::text
-		FROM branches b JOIN meters m ON m.branch_id=b.id AND m.resource_code='heat'
-		JOIN readings d ON d.meter_id=m.id AND d.day=date '2026-11-01'
-		JOIN monthly_context c ON c.branch_id=b.id AND c.month=date '2026-11-01'
-		WHERE `+inventory.Scope+` AND b.code ~ '^OPS-00[1-7]$' AND c.heating_degree_days>=30 ORDER BY m.id
-	`, a.RegionID, a.BranchID)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Input, error) {
-		var input Input
-		err := row.Scan(&input.MeterID, &input.Day, &input.Value)
-		return input, err
-	})
 }
 
 func Tariffs(ctx context.Context, db *pgxpool.Pool, actor access.Account, branch int64) ([]Tariff, error) {

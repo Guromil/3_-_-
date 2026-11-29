@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
-import { post, request, type Account, type Branch, type Summary } from './api';
+import { request, type Account, type Branch, type Summary } from './api';
 import { canManage, format, monthText, resources, rubles } from './Dashboard';
 import { Result, useCatalog, useSave } from './Settings';
 
@@ -80,7 +80,7 @@ export function Analytics({account}:{account:Account}) {
   const listed=rows.filter((item)=>status==='all'||status==='alerts'&&item.flagged||status==='missing'&&item.applicable&&item.actual==null);
   return <>
     <div className="page-heading"><div><h1>Аналитика потребления</h1><p>Сопоставимые ОПС, качество данных и меры по экономии</p></div>
-      <Link className="secondary" to="/compare">Сравнить ОПС и периоды</Link></div>
+    </div>
     <div className="filter-band filter-wrap">
       <label>Месяц<input type="month" value={month} onChange={(e)=>{if(e.target.value)change('month',e.target.value);}}/></label>
       <label>Предыдущий период<input type="month" value={previous} onChange={(e)=>{if(e.target.value)setPrevious(e.target.value);}}/></label>
@@ -135,12 +135,11 @@ function Assessment({record,month,resource,scope,canEdit}:{record:Detail;month:s
   const saveContext=useSave(path+'/context',['analysis-context','summary','analytics-detail','report','comparison'],'PUT');
   const forecast=useMutation({mutationFn:(data:URLSearchParams)=>request<Forecast>(path+'/analytics/forecast?'+data)});
   const effect=useMutation({mutationFn:(data:URLSearchParams)=>request<Effect>(path+'/analytics/effect?'+data)});
-  const assistant=useMutation({mutationFn:(question:string)=>request<{answer:string}>(path+'/analytics/assistant?'+query,post({question}))});
   function useForm(event:FormEvent<HTMLFormElement>,run:(data:Map<string,string>)=>void) {
     event.preventDefault();
     run(new Map([...new FormData(event.currentTarget)].map(([key,value])=>[key,String(value)])));
   }
-  return <section className="panel record-panel"><h2>{site.name} · {monthText(month)}</h2>
+  return <section className="panel record-panel"><h2>{site.name}, {monthText(month)}</h2>
     {facts(site,unit)}
     {estimate!=null&&<p className="notice">Оценочный расход по соседним замерам — {display(estimate)} {unit}. Он не входит в рейтинг и расчёт экономии.</p>}
     {canEdit&&ctx.isSuccess&&<details className="history-row"><summary>Посещаемость и погода</summary>
@@ -173,14 +172,6 @@ function Assessment({record,month,resource,scope,canEdit}:{record:Detail;month:s
       {effect.error&&<p role="alert" className="error">{effect.error.message}</p>}
       {effect.data&&<p role="status">Изменение нормированного расхода: {display(effect.data.change,1)} п. п.
         Учтено месяцев: {effect.data.periods.map((item)=>item.months).join(' и ')}.</p>}
-    </details>
-    <details className="history-row"><summary>Ассистент по расходу</summary>
-      <form className="inline-form" onSubmit={(e)=>useForm(e,(data)=>assistant.mutate(data.get('question')??''))}>
-        <label>Вопрос<input name="question" required maxLength={600} defaultValue="Почему изменился расход?"/></label>
-        <button className="secondary" disabled={assistant.isPending}>Спросить</button>
-      </form>
-      {assistant.error&&<p role="alert" className="error">{assistant.error.message}</p>}
-      {assistant.data&&<p role="status">{assistant.data.answer}</p>}
     </details>
   </section>;
 }
@@ -235,7 +226,7 @@ export function Compare() {
   const metricValue=(value: string | null, suffix: string, money: boolean) => value==null?'—':`${display(Number(value),money?2:6)} ${suffix}`;
   return <>
     <div className="page-heading"><div><h1>Сравнение ОПС и периодов</h1><p>Расход и стоимость за выбранные даты по полным интервалам замеров</p></div>
-      <Link className="secondary" to="/analytics">К аналитике</Link></div>
+    </div>
     <div className="filter-band filter-wrap">
       <label>Сравнение<select value={periods?'period':'branch'} onChange={(e)=>setPeriods(e.target.value==='period')}>
         <option value="branch">Два отделения</option><option value="period">Два периода одного ОПС</option></select></label>

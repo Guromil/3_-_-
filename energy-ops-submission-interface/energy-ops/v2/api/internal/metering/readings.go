@@ -146,13 +146,16 @@ func Import(ctx context.Context, db *pgxpool.Pool, actor access.Account, rows []
 	return result, nil
 }
 
-func List(ctx context.Context, db *pgxpool.Pool, actor access.Account, branch int64, own bool) ([]Reading, error) {
+func List(ctx context.Context, db *pgxpool.Pool, actor access.Account, f Filter, own bool) ([]Reading, error) {
 	rows, err := db.Query(ctx, `
 		SELECT m.id,b.name,m.label,d.day::text,d.value::text,r.unit
 		FROM readings d JOIN meters m ON m.id=d.meter_id
 		JOIN branches b ON b.id=m.branch_id JOIN resources r ON r.code=m.resource_code
-		WHERE `+inventory.Scope+` AND ($3::bigint=0 OR b.id=$3) AND (NOT $4 OR d.actor=$5) ORDER BY d.day DESC,m.id LIMIT 100
-	`, actor.RegionID, actor.BranchID, branch, own, actor.Login)
+		WHERE `+inventory.Scope+` AND ($3::bigint=0 OR b.id=$3) AND (NOT $4 OR d.actor=$5)
+		AND ($6::bigint=0 OR m.id=$6) AND ($7::bigint=0 OR b.region_id=$7) AND ($8::text='' OR m.resource_code=$8)
+		AND ($9::text='' OR d.day>=NULLIF($9,'')::date) AND ($10::text='' OR d.day<=NULLIF($10,'')::date)
+		ORDER BY d.day DESC,m.id LIMIT $11 OFFSET $12
+	`, actor.RegionID, actor.BranchID, f.Branch, own, actor.Login, f.Meter, f.Region, f.Resource, f.From, f.To, f.Limit, f.Offset)
 	if err != nil {
 		return nil, err
 	}

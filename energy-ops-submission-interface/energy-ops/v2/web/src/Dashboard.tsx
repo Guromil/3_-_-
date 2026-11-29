@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { ArrowDown, ArrowRight, ArrowUpRight, CalendarDays, ClipboardCheck, TriangleAlert } from 'lucide-react';
+import { ChevronDown, CalendarDays, ClipboardCheck, TriangleAlert } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { post, request, type Account, type Alert, type Branch, type Summary } from './api';
@@ -35,24 +35,29 @@ function Trend({ data }: { data: Summary }) {
 
 function AlertDetail({ alert, data, account }: { alert: Alert; data: Summary; account: Account }) {
   const client = useQueryClient();
-  const [added, setAdded] = useState(false);
+  const [work, setWork] = useState<{ id: number; due: string } | null>(null);
   const create = useMutation({
-    mutationFn: (due: string) => request('/work-orders', post({
-      branchId: alert.branchId, resource: data.resource, month: data.month, due,
+    mutationFn: (schedule: { due: string; assignee: string }) => request<{ id: number; due: string }>('/work-orders', post({
+      branchId: alert.branchId, resource: data.resource, month: data.month, ...schedule,
     })),
-    onSuccess: () => {
-      setAdded(true);
+    onSuccess: ({ id, due }) => {
+      setWork({ id, due });
+      void client.invalidateQueries({ queryKey: ['work-calendar'] });
       void client.invalidateQueries({ queryKey: ['summary'] });
       void client.invalidateQueries({ queryKey: ['works'] });
     },
   });
   function schedule(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    create.mutate(String(new FormData(event.currentTarget).get('due')));
+    const fields = new FormData(event.currentTarget);
+    create.mutate({ due: String(fields.get('due')), assignee: String(fields.get('assignee')) });
   }
-  const check = data.resource === 'heat'
-    ? 'Измерьте температуру в помещениях. Проверьте тамбур, открытые окна и режим отопления.'
-    : 'Сверьте показания и время работы оборудования. Передайте результат проверки в службу эксплуатации.';
+  const check = ({
+    heat: 'Измерьте температуру в помещениях. Проверьте тамбур, открытые окна и режим отопления.',
+    electric: 'Сверьте часы работы освещения, отопительных приборов и вентиляции с графиком отделения.',
+    water: 'Снимите показания при закрытых кранах и проверьте арматуру санузлов на утечки.',
+    gas: 'Сверьте показания и график работы оборудования. Передайте отклонение ответственному за газовое хозяйство.',
+  } as Record<string, string>)[data.resource] ?? 'Сверьте показания и режим работы оборудования.';
   return <div className="alert-detail">
     <dl className="fact-grid">
       <div><dt>Факт</dt><dd>{format(alert.actual, 3)} {data.unit}</dd></div>
@@ -62,9 +67,10 @@ function AlertDetail({ alert, data, account }: { alert: Alert; data: Summary; ac
     </dl>
     <p>{check}</p>
     <p className="muted">Сценарий экономии при устранении 35% превышения — <strong>{rubles(alert.savingsKopecks, 2)}</strong>.</p>
-    {added ? <Link to="/works?all=1" className="text-link">Проверка в журнале работ <ArrowRight size={16} /></Link>
+    {work ? <Link to={'/works?month=' + work.due.slice(0,7) + '&day=' + work.due + '#work-' + work.id} className="text-link">Проверка в журнале работ </Link>
       : canManage(account) && <form className="inline-form" onSubmit={schedule}>
         <label>Срок проверки<input type="date" name="due" required /></label>
+        <label>Исполнитель<input name="assignee" required maxLength={160} /></label>
         <button className="primary" disabled={create.isPending}>Запланировать проверку</button>
       </form>}
     {create.error && <p role="alert" className="error">{create.error.message}</p>}
@@ -96,7 +102,6 @@ export function Dashboard({ account,showAlerts=true,showWork=true }: { account: 
     <div className="page-heading">
       <div><h1>{account.role === 'employee' ? 'Моё отделение' : 'Обзор сети'}</h1>
         <p>Потребление и эксплуатация отделений почтовой связи</p></div>
-      {account.role !== 'director' && <Link className="primary" to="/readings#new-reading">Внести показание <ArrowUpRight size={17} /></Link>}
     </div>
     <div className="filter-band">
       <label><CalendarDays size={16} aria-hidden="true" /> Месяц<input aria-label="Месяц" type="month" min="2000-01" max="2100-12" value={month} onChange={(e) => update('month', e.target.value)} /></label>
@@ -117,11 +122,11 @@ export function Dashboard({ account,showAlerts=true,showWork=true }: { account: 
         <div><span>Полные показания</span><strong>{data.complete}<em> / {data.applicable}</em></strong>
           <small>{data.branches} ОПС в выбранной области</small></div>
         <div><span>Отклонения</span><strong className={data.alerts.length ? 'warning-text' : ''}>{data.alerts.length}</strong>
-          <small>Месяц · {monthText(data.month)}</small></div>
+          <small>{monthText(data.month)}</small></div>
         <div><span>Открытые работы</span><strong>{data.openWork}</strong>
           {showWork&&<Link to="/works?all=1">
-            {data.overdueWork||data.upcomingWork?`Просрочено: ${data.overdueWork} · на неделе: ${data.upcomingWork}`:'Перейти к работам'}
-            <ArrowRight size={14} /></Link>}</div>
+            {data.overdueWork||data.upcomingWork?`Просрочено: ${data.overdueWork}, на неделе: ${data.upcomingWork}`:'Перейти к работам'}
+            </Link>}</div>
       </section>
       {showAlerts&&<section className="panel alerts" aria-labelledby="alerts-title">
         <div className="panel-heading"><div><h2 id="alerts-title"><TriangleAlert size={20} aria-hidden="true" /> Приоритетные отклонения</h2>
@@ -133,7 +138,7 @@ export function Dashboard({ account,showAlerts=true,showWork=true }: { account: 
             <summary><span><strong>{alert.name}</strong><small>{alert.region}</small></span>
               <span className="deviation">+{format(alert.deviation, 1)}%</span>
               <span className="cost">{rubles(alert.excessKopecks, 2)}<small>Стоимость превышения</small></span>
-              <ArrowDown size={17} aria-hidden="true" /></summary>
+              <ChevronDown size={17} aria-hidden="true" /></summary>
             <AlertDetail alert={alert} data={data} account={account} />
           </details>)}
       </section>}
@@ -145,7 +150,7 @@ export function Dashboard({ account,showAlerts=true,showWork=true }: { account: 
           <p>{data.applicable === 0 ? 'У выбранных отделений нет приборов этого ресурса.' :
             data.complete === data.applicable ? 'Все приборы выбранного ресурса имеют замеры на границах месяца.' :
               `Для ${data.applicable - data.complete} ОПС нужны замеры на границах месяца.`}</p>
-          <Link className="text-link" to="/readings">Открыть журнал показаний <ArrowRight size={16} /></Link>
+          <Link className="text-link" to="/readings">Открыть журнал показаний </Link>
         </section>
       </div>
     </>}

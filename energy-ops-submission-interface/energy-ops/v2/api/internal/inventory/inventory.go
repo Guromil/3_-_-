@@ -23,6 +23,7 @@ type Branch struct {
 	Code     string `json:"code"`
 	Name     string `json:"name"`
 	Type     string `json:"type"`
+	TypeCode string `json:"typeCode"`
 	Address  string `json:"address"`
 	Area     string `json:"area"`
 	Floors   int    `json:"floors"`
@@ -54,6 +55,7 @@ type BranchInput struct {
 	Code      string   `json:"code"`
 	Name      string   `json:"name"`
 	Type      string   `json:"type"`
+	TypeCode  string   `json:"typeCode"`
 	Address   string   `json:"address"`
 	Area      string   `json:"area"`
 	Floors    int      `json:"floors"`
@@ -68,7 +70,7 @@ func CreateBranch(ctx context.Context, db *pgxpool.Pool, actor access.Account, i
 		strings.Trim(input.Area, "0.") == "" || input.Floors < 1 || input.Floors > 24 {
 		return 0, ErrInvalidBranch
 	}
-	for _, field := range []*string{&input.Name, &input.Type, &input.Address, &input.Hours, &input.Contact} {
+	for _, field := range []*string{&input.Name, &input.Address, &input.Hours, &input.Contact} {
 		*field = strings.TrimSpace(*field)
 		if *field == "" || utf8.RuneCountInString(*field) > 160 || strings.ContainsAny(*field, "\x00\r\n") {
 			return 0, ErrInvalidBranch
@@ -82,13 +84,16 @@ func CreateBranch(ctx context.Context, db *pgxpool.Pool, actor access.Account, i
 		return 0, err
 	}
 	defer tx.Rollback(ctx)
+	if err := resolveType(ctx, tx, &input, ""); err != nil {
+		return 0, err
+	}
 	var id int64
 	err = tx.QueryRow(ctx, `
-		INSERT INTO branches(region_id,code,name,branch_type,address,area,floors,hours,contact)
-		SELECT r.id,$3,$4,$5,$6,$7::text::numeric,$8,$9,$10 FROM regions r
+		INSERT INTO branches(region_id,code,name,branch_type,address,area,floors,hours,contact,branch_type_code)
+		SELECT r.id,$3,$4,$5,$6,$7::text::numeric,$8,$9,$10,$11 FROM regions r
 		WHERE r.id=$1 AND ($2::bigint IS NULL OR r.id=$2)
 		RETURNING id
-	`, input.RegionID, actor.RegionID, input.Code, input.Name, input.Type, input.Address, input.Area, input.Floors, input.Hours, input.Contact).Scan(&id)
+	`, input.RegionID, actor.RegionID, input.Code, input.Name, input.Type, input.Address, input.Area, input.Floors, input.Hours, input.Contact, input.TypeCode).Scan(&id)
 	var constraint *pgconn.PgError
 	if errors.As(err, &constraint) && constraint.Code == "23505" && constraint.ConstraintName == "branches_code_key" {
 		return 0, ErrDuplicateCode
@@ -111,17 +116,55 @@ func CreateBranch(ctx context.Context, db *pgxpool.Pool, actor access.Account, i
 	return id, tx.Commit(ctx)
 }
 
+func resolveType(ctx context.Context, tx pgx.Tx, input *BranchInput, legacy string) error {
+	input.Type = strings.TrimSpace(input.Type)
+	input.TypeCode = strings.TrimSpace(input.TypeCode)
+	if input.TypeCode == "" && input.Type != "" && input.Type == legacy {
+		return nil
+	}
+	err := tx.QueryRow(ctx, `SELECT code,label FROM dictionaries WHERE kind='building'
+		AND (code=NULLIF($1,'') OR ($1='' AND label=$2)) ORDER BY code LIMIT 1`,
+		input.TypeCode, input.Type).Scan(&input.TypeCode, &input.Type)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrInvalidBranch
+	}
+	return err
+}
+
 func Branches(ctx context.Context, db *pgxpool.Pool, a access.Account) ([]Branch, error) {
+	return SearchBranches(ctx, db, a, 0, "", "", 0, 0)
+}
+
+func SearchBranches(ctx context.Context, db *pgxpool.Pool, a access.Account, region int64, kind, search string, limit, offset int) ([]Branch, error) {
+	return selectBranches(ctx, db, a, region, kind, search, limit, offset, 0)
+}
+
+func GetBranch(ctx context.Context, db *pgxpool.Pool, a access.Account, id int64) (Branch, error) {
+	rows, err := selectBranches(ctx, db, a, 0, "", "", 1, 0, id)
+	if err != nil {
+		return Branch{}, err
+	}
+	if len(rows) == 0 {
+		return Branch{}, pgx.ErrNoRows
+	}
+	return rows[0], nil
+}
+
+func selectBranches(ctx context.Context, db *pgxpool.Pool, a access.Account, region int64, kind, search string, limit, offset int, id int64) ([]Branch, error) {
 	rows, err := db.Query(ctx, `
-		SELECT b.id,b.region_id,r.name,b.code,b.name,b.branch_type,b.address,b.area::text,b.floors,b.hours,b.contact
-		FROM branches b JOIN regions r ON r.id=b.region_id WHERE `+Scope+` ORDER BY b.name
-	`, a.RegionID, a.BranchID)
+		SELECT b.id,b.region_id,r.name,b.code,b.name,b.branch_type,coalesce(b.branch_type_code,''),b.address,b.area::text,b.floors,b.hours,b.contact
+		FROM branches b JOIN regions r ON r.id=b.region_id WHERE `+Scope+`
+		AND ($3::bigint=0 OR b.region_id=$3) AND ($4::text='' OR b.branch_type=$4 OR b.branch_type_code=$4)
+		AND ($5::text='' OR strpos(search_text(concat_ws(' ',b.name,b.code,b.address)),search_text($5))>0)
+		AND ($8::bigint=0 OR b.id=$8)
+		ORDER BY b.name,b.id LIMIT NULLIF($6,0) OFFSET $7
+	`, a.RegionID, a.BranchID, region, kind, search, limit, offset, id)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Branch, error) {
 		var b Branch
-		err := row.Scan(&b.ID, &b.RegionID, &b.Region, &b.Code, &b.Name, &b.Type, &b.Address, &b.Area, &b.Floors, &b.Hours, &b.Contact)
+		err := row.Scan(&b.ID, &b.RegionID, &b.Region, &b.Code, &b.Name, &b.Type, &b.TypeCode, &b.Address, &b.Area, &b.Floors, &b.Hours, &b.Contact)
 		return b, err
 	})
 }

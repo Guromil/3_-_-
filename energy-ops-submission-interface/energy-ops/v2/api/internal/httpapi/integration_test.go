@@ -10,11 +10,13 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"energyops/internal/access"
 	"energyops/internal/analysis"
+	"energyops/internal/assistant"
 	"energyops/internal/catalog"
 	"energyops/internal/database"
 	"energyops/internal/documents"
@@ -63,7 +65,7 @@ func TestDispatcherWorkflow(t *testing.T) {
 		if err := database.Migrate(ctx, db); err != nil {
 			t.Fatal(err)
 		}
-		if err := database.SeedDemo(ctx, db, password); err != nil {
+		if err := database.SeedFixtures(ctx, db, password); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -129,7 +131,7 @@ func TestDispatcherWorkflow(t *testing.T) {
 		t.Fatalf("unexpected alert: %+v", alert)
 	}
 
-	work := map[string]any{"branchId": alert.BranchID, "resource": "heat", "month": "2026-10", "due": "2026-12-01"}
+	work := map[string]any{"branchId": alert.BranchID, "resource": "heat", "month": "2026-10", "due": "2026-12-01", "assignee": "Инженер"}
 	var first, second struct {
 		ID int64 `json:"id"`
 	}
@@ -149,7 +151,7 @@ func TestDispatcherWorkflow(t *testing.T) {
 	var current floorplan.Plan
 	call(employee, "GET", planPath, nil, 200, &current)
 	if current.Revision != 1 || len(current.Floors) != 1 || len(current.Floors[0].Rooms) == 0 {
-		t.Fatalf("expected an editable demo plan: %+v", current)
+		t.Fatalf("expected an editable fixture plan: %+v", current)
 	}
 	call(employee, "PUT", planPath, current, 403, nil)
 	call(employee, "GET", fmt.Sprintf("/branches/%d/plan", alert.BranchID+1), nil, 404, nil)
@@ -328,6 +330,102 @@ func TestDispatcherWorkflow(t *testing.T) {
 	}
 	call(operator, "POST", "/readings", metering.Input{MeterID: heatID, Day: "2028-01-01", Value: "99999.125"}, 201, nil)
 
+	t.Run("billing on a tariff boundary", func(t *testing.T) {
+		change := metering.Tariff{Resource: "heat", From: "2026-10-15", Kopecks: 300000}
+		call(operator, "POST", base+"/tariffs", change, 204, nil)
+		var intervals []metering.Consumption
+		call(operator, "GET", fmt.Sprintf("/consumption?branch=%d&resource=heat&from=2026-10-02&to=2026-11-01", alert.BranchID), nil, 200, &intervals)
+		if len(intervals) != 1 || intervals[0].Amount != nil || intervals[0].RateChange == nil || *intervals[0].RateChange != "2026-10-15" {
+			t.Fatalf("missing tariff boundary reading: %+v", intervals)
+		}
+		var middle string
+		err := db.QueryRow(ctx, "SELECT ($1::text::numeric+4.347)::text", intervals[0].Start).Scan(&middle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		call(operator, "POST", "/readings", metering.Input{MeterID: heatID, Day: "2026-10-15", Value: middle}, 201, nil)
+		var compared analysis.PeriodComparison
+		call(operator, "GET", base+"/comparison?resource=heat&from=2026-10-01&to=2026-10-31", nil, 200, &compared)
+		var updated analysis.Summary
+		call(operator, "GET", "/summary?month=2026-10&resource=heat", nil, 200, &updated)
+		site, err := analysis.FindSite(updated, alert.BranchID)
+		if err != nil || site.Cost == nil || *site.Cost != 2464749 || compared.Cost == nil || *compared.Cost != "24647.49" {
+			t.Fatalf("billing mismatch: cost=%v comparison=%+v err=%v", site.Cost, compared, err)
+		}
+	})
+
+	t.Run("work rescheduling and recurrence", func(t *testing.T) {
+		call(employee, "PATCH", fmt.Sprintf("/work-orders/%d", first.ID), map[string]string{"due": "2027-01-31", "assignee": "Инженер"}, 403, nil)
+		call(operator, "PATCH", fmt.Sprintf("/work-orders/%d", first.ID), map[string]string{"due": "2027-01-31", "assignee": "Инженер ОПС"}, 204, nil)
+		var due []operations.Work
+		call(operator, "GET", "/work-orders?month=2027-01&day=2027-01-31", nil, 200, &due)
+		if len(due) != 1 || due[0].ID != first.ID || due[0].Assignee != "Инженер ОПС" {
+			t.Fatalf("schedule not saved: %+v", due)
+		}
+		var recurring struct{ ID int64 }
+		call(operator, "POST", "/work-orders/manual", operations.ManualWork{
+			BranchID: alert.BranchID, Kind: "maintenance", Title: "Осмотр", Due: "2027-01-31", Assignee: "Инженер ОПС", Recurrence: "monthly",
+		}, 201, &recurring)
+		for range 2 {
+			call(operator, "POST", fmt.Sprintf("/work-orders/%d/complete", recurring.ID), nil, 204, nil)
+		}
+		call(operator, "GET", "/work-orders?month=2027-02", nil, 200, &due)
+		if len(due) != 1 || due[0].Due != "2027-02-28" || due[0].Completed {
+			t.Fatalf("recurrence mismatch: %+v", due)
+		}
+	})
+
+	t.Run("scoped assistant and server filters", func(t *testing.T) {
+		t.Setenv("ENERGY_OLLAMA_URL", "")
+		call(&http.Client{}, "POST", "/assistant", assistant.Input{Question: "Какие отделения мне доступны?"}, 401, nil)
+		var reply assistant.Reply
+		call(employee, "POST", "/assistant", assistant.Input{Question: "Какие отделения мне доступны?"}, 200, &reply)
+		if !strings.Contains(reply.Answer, "Кедровое") || strings.Contains(reply.Answer, "Берёзовое") {
+			t.Fatalf("unexpected scope: %+v", reply)
+		}
+		call(employee, "POST", "/assistant", assistant.Input{Question: "Какой расход тепла у ОПС Кедровое за 2026-10?"}, 200, &reply)
+		if reply.Link == nil || !strings.Contains(reply.Answer, "8.694 Гкал") {
+			t.Fatalf("data question routed incorrectly: %+v", reply)
+		}
+		reply = assistant.Reply{}
+		call(employee, "POST", "/assistant", assistant.Input{Question: "Расход тепла ОПС Берёзовое за 2026-10", BranchID: alert.BranchID}, 200, &reply)
+		if reply.Link != nil || strings.Contains(reply.Answer, "Берёзовое") {
+			t.Fatalf("unscoped answer: %+v", reply)
+		}
+		simulator := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != "POST" || r.URL.Path != "/api/chat" {
+				t.Errorf("wrong provider endpoint %s %s", r.Method, r.URL.Path)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"message": map[string]string{"content": "{\"action\":\"measure\",\"branch\":\"OPS-002\",\"resource\":\"heat\",\"month\":\"2026-10\"}"}})
+		}))
+		defer simulator.Close()
+		t.Setenv("ENERGY_OLLAMA_URL", simulator.URL)
+		t.Setenv("ENERGY_OLLAMA_MODEL", "test")
+		reply = assistant.Reply{}
+		call(employee, "POST", "/assistant", assistant.Input{Question: "Какой расход?"}, 200, &reply)
+		if reply.Link != nil || strings.Contains(reply.Answer, "Берёзовое") {
+			t.Fatalf("provider expanded scope: %+v", reply)
+		}
+		call(operator, "POST", "/assistant", assistant.Input{Question: "Какой расход?"}, 200, &reply)
+		if reply.Link == nil || !strings.Contains(reply.Answer, "Берёзовое") {
+			t.Fatalf("operator did not receive accessible data: %+v", reply)
+		}
+		var filtered []inventory.Branch
+		call(operator, "GET", "/branches?type=urban&q=кедровое&limit=1", nil, 200, &filtered)
+		if len(filtered) != 1 || filtered[0].TypeCode != "urban" || filtered[0].ID != alert.BranchID {
+			t.Fatalf("branch filter: %+v", filtered)
+		}
+		call(employee, "GET", "/branches?q=OPS-002&limit=1", nil, 200, &filtered)
+		if len(filtered) != 0 {
+			t.Fatalf("branch filter escaped scope: %+v", filtered)
+		}
+		var readings []metering.Reading
+		call(operator, "GET", "/readings?resource=heat&limit=1&offset=1", nil, 200, &readings)
+		if len(readings) != 1 {
+			t.Fatalf("reading page: %+v", readings)
+		}
+	})
+
 	for _, meter := range meters {
 		if meter.Resource != "gas" {
 			continue
@@ -346,5 +444,5 @@ func TestDispatcherWorkflow(t *testing.T) {
 		call(operator, "POST", "/readings", reading, 409, nil)
 		return
 	}
-	t.Fatal("demo gas meter is missing")
+	t.Fatal("fixture gas meter is missing")
 }

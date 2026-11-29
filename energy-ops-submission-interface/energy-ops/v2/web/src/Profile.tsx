@@ -64,8 +64,8 @@ export function PersonalProfile({account,settings=false}:{account:Account;settin
     }
   }
   return <>
+    <nav className="section-tabs" aria-label="Аккаунт"><Link aria-current={!settings ? "page" : undefined} to="/profile">Профиль</Link><Link aria-current={settings ? "page" : undefined} to="/profile/settings">Настройки</Link></nav>
     <div className="page-heading"><div><h1>{settings?'Настройки аккаунта':'Личный кабинет'}</h1><p>{profile.fullName}</p></div>
-      <Link className="secondary" to={settings?'/profile':'/profile/settings'}>{settings?'К профилю':'Настройки аккаунта'}</Link>
     </div>
     {settings?<div className="section-stack">
       <section className="panel record-panel"><h2>Оформление и уведомления</h2>

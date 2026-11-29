@@ -1,17 +1,9 @@
 package analysis
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
-	"net/http"
-	"os"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"energyops/internal/access"
 	"energyops/internal/inventory"
@@ -152,78 +144,4 @@ func HeatEffect(ctx context.Context, db *pgxpool.Pool, a access.Account, id int6
 	x, y := result.Periods[0], result.Periods[1]
 	result.Change = (y.Actual/y.Baseline - x.Actual/x.Baseline) * 100
 	return result, nil
-}
-
-func Explain(ctx context.Context, summary Summary, id int64, question string) (string, error) {
-	if strings.TrimSpace(question) == "" || utf8.RuneCountInString(question) > 600 {
-		return "", ErrParameters
-	}
-	site, err := FindSite(summary, id)
-	if err != nil {
-		return "", err
-	}
-	if site.Actual == nil || site.Baseline == nil || site.Deviation == nil {
-		return "Для вывода нужны полные замеры и минимум три сопоставимых отделения.", nil
-	}
-	facts := fmt.Sprintf("За %s расход составил %.3f %s, ориентир группы из %d отделений — %.3f %s. Отклонение: %+.1f%%.",
-		summary.Month, *site.Actual, summary.Unit, site.Peers, *site.Baseline, summary.Unit, *site.Deviation)
-	if site.Flagged {
-		facts += " Расход выше порога сигнала."
-		if summary.Resource == "heat" {
-			facts += " Проверьте температуру в помещениях, тамбур и режим отопления."
-		} else {
-			facts += " Сверьте замеры и режим работы оборудования."
-		}
-		for _, alert := range summary.Alerts {
-			if alert.BranchID == id && alert.SavingsKopecks != nil {
-				facts += fmt.Sprintf(" Сценарная экономия при устранении 35%% превышения — %.2f ₽.", float64(*alert.SavingsKopecks)/100)
-			}
-		}
-	}
-	url, model := os.Getenv("ENERGY_OLLAMA_URL"), os.Getenv("ENERGY_OLLAMA_MODEL")
-	if url == "" || model == "" {
-		return facts, nil
-	}
-	answer := localAnswer(ctx, url, model, facts, question)
-	if answer == "" {
-		return facts, nil
-	}
-	return facts + " " + answer, nil
-}
-
-func localAnswer(ctx context.Context, url, model, facts, question string) string {
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	payload, err := json.Marshal(map[string]any{"model": model, "stream": false, "options": map[string]int{"num_predict": 120},
-		"messages": []map[string]string{
-			{"role": "system", "content": "Кратко ответь по-русски только на вопрос о расходе по данным. Не повторяй числа и не добавляй факты. Причины формулируй как гипотезы."},
-			{"role": "user", "content": facts + "\nВопрос: " + question},
-		}})
-	if err != nil {
-		return ""
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(url, "/")+"/api/chat", bytes.NewReader(payload))
-	if err != nil {
-		return ""
-	}
-	req.Header.Set("Content-Type", "application/json")
-	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	response, err := client.Do(req)
-	if err != nil {
-		return ""
-	}
-	defer response.Body.Close()
-	if response.StatusCode != 200 {
-		return ""
-	}
-	var result struct {
-		Message struct {
-			Content string `json:"content"`
-		} `json:"message"`
-	}
-	if json.NewDecoder(io.LimitReader(response.Body, 64*1024)).Decode(&result) != nil ||
-		utf8.RuneCountInString(result.Message.Content) > 800 {
-		return ""
-	}
-	return strings.TrimSpace(result.Message.Content)
 }

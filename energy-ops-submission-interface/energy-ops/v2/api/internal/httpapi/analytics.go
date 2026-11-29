@@ -97,25 +97,7 @@ func (s Server) analysisTools(w http.ResponseWriter, r *http.Request, a access.A
 		if !analysisFailure(w, r, err) {
 			send(w, 200, result)
 		}
-	case "assistant":
-		if r.Method != http.MethodPost {
-			w.WriteHeader(405)
-			return
-		}
-		var input struct {
-			Question string `json:"question"`
-		}
-		if !decode(w, r, &input) {
-			return
-		}
-		summary, err := analysis.BuildWithScope(r.Context(), s.DB, a, month, resource, 0, q.Get("scope") == "network")
-		if analysisFailure(w, r, err) {
-			return
-		}
-		answer, err := analysis.Explain(r.Context(), summary, id, input.Question)
-		if !analysisFailure(w, r, err) {
-			send(w, 200, map[string]string{"answer": answer})
-		}
+
 	default:
 		problem(w, 404, "analysis-tool", "Расчёт недоступен.")
 	}

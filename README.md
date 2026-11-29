@@ -1,4 +1,15 @@
 # 3_-_-
+
+## Запуск V2
+
+Из корня репозитория:
+
+```sh
+docker compose -f energy-ops-submission-interface/energy-ops/v2/compose.yaml up --build
+```
+
+[Адрес, тестовые учётные записи и документация](energy-ops-submission-interface/energy-ops/v2/README.md)
+
 Условие задачи
 Ознакомьтесь с полным условием и выберите вариант подтверждения.
 

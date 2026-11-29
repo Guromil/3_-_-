@@ -197,15 +197,6 @@ func (s *Service) FirstAdmin(ctx context.Context, in NewAccount) error {
 	return tx.Commit(ctx)
 }
 
-func (s *Service) DemoRegistration(ctx context.Context, in NewAccount) error {
-	var branch int64
-	if err := s.DB.QueryRow(ctx, `SELECT id FROM branches WHERE code='OPS-001'`).Scan(&branch); err != nil {
-		return err
-	}
-	in.Role, in.BranchID, in.RegionID = "employee", &branch, nil
-	return s.AddAccount(ctx, in)
-}
-
 func (s *Service) ChangePassword(ctx context.Context, a Account, current, password string) error {
 	if len(current) > 72 || len(password) < 12 || len(password) > 72 || current == password {
 		return ErrAccount

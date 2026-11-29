@@ -29,7 +29,6 @@ type Server struct {
 	Access       *access.Service
 	SecureCookie bool
 	PublicOrigin string
-	Demo         bool
 	LocalSetup   bool
 }
 
@@ -47,6 +46,7 @@ func (s Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/accounts", s.protected(s.addAccount))
 	mux.HandleFunc("GET /api/v1/branches", s.protected(s.branches))
 	mux.HandleFunc("POST /api/v1/branches", s.protected(s.createBranch))
+	mux.HandleFunc("GET /api/v1/branches/{id}", s.protected(s.branch))
 	mux.HandleFunc("GET /api/v1/regions", s.protected(s.regions))
 	mux.HandleFunc("POST /api/v1/regions", s.protected(s.regions))
 	mux.HandleFunc("GET /api/v1/branches/{id}/profile", s.protected(s.branchProfile))
@@ -79,11 +79,13 @@ func (s Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/branches/{id}/custom", s.protected(s.customValues))
 	mux.HandleFunc("POST /api/v1/branches/{id}/tariffs", s.protected(s.tariffs))
 	mux.HandleFunc("GET /api/v1/summary", s.protected(s.summary))
+	mux.HandleFunc("POST /api/v1/assistant", s.protected(s.askAssistant))
 	mux.HandleFunc("GET /api/v1/branches/{id}/context", s.protected(s.analysisContext))
 	mux.HandleFunc("PUT /api/v1/branches/{id}/context", s.protected(s.analysisContext))
 	mux.HandleFunc("GET /api/v1/branches/{id}/analytics/{tool}", s.protected(s.analysisTools))
-	mux.HandleFunc("POST /api/v1/branches/{id}/analytics/{tool}", s.protected(s.analysisTools))
 	mux.HandleFunc("GET /api/v1/work-orders", s.protected(s.work))
+	mux.HandleFunc("GET /api/v1/work-calendar", s.protected(s.calendar))
+	mux.HandleFunc("PATCH /api/v1/work-orders/{id}", s.protected(s.rescheduleWork))
 	mux.HandleFunc("POST /api/v1/work-orders", s.protected(s.addWork))
 	mux.HandleFunc("POST /api/v1/work-orders/manual", s.protected(s.manualWork))
 	mux.HandleFunc("POST /api/v1/work-orders/{id}/complete", s.protected(s.completeWork))
@@ -131,20 +133,17 @@ func (s Server) session(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, pgx.ErrNoRows) {
 		mode, err := s.registrationMode(r)
 		if !failure(w, r, err) {
-			send(w, http.StatusOK, map[string]any{"account": nil, "demo": s.Demo, "registration": mode})
+			send(w, http.StatusOK, map[string]any{"account": nil, "registration": mode})
 		}
 		return
 	}
 	if failure(w, r, err) {
 		return
 	}
-	send(w, http.StatusOK, map[string]any{"account": account, "demo": s.Demo})
+	send(w, http.StatusOK, map[string]any{"account": account})
 }
 
 func (s Server) registrationMode(r *http.Request) (string, error) {
-	if s.Demo {
-		return "demo", nil
-	}
 	if !s.LocalSetup {
 		return "", nil
 	}
@@ -164,11 +163,7 @@ func (s Server) register(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &input) {
 		return
 	}
-	if mode == "setup" {
-		err = s.Access.FirstAdmin(r.Context(), input)
-	} else {
-		err = s.Access.DemoRegistration(r.Context(), input)
-	}
+	err = s.Access.FirstAdmin(r.Context(), input)
 	if err != nil {
 		profileResult(w, r, err)
 		return
@@ -230,9 +225,30 @@ func (s Server) protected(handler signedHandler) http.HandlerFunc {
 }
 
 func (s Server) branches(w http.ResponseWriter, r *http.Request, a access.Account) {
-	result, err := inventory.Branches(r.Context(), s.DB, a)
+	page, ok := readPage(w, r, 0)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	region, err := strconv.ParseInt("0"+q.Get("region"), 10, 64)
+	if err != nil || len(q.Get("q")) > 400 || len(q.Get("type")) > 160 {
+		problem(w, 400, "invalid-filter", "Проверьте фильтры реестра.")
+		return
+	}
+	result, err := inventory.SearchBranches(r.Context(), s.DB, a, region, q.Get("type"), strings.TrimSpace(q.Get("q")), page.limit, page.offset)
 	if !failure(w, r, err) {
-		send(w, http.StatusOK, result)
+		sendPage(w, page, result)
+	}
+}
+
+func (s Server) branch(w http.ResponseWriter, r *http.Request, a access.Account) {
+	id, ok := planBranchID(w, r)
+	if !ok {
+		return
+	}
+	branch, err := inventory.GetBranch(r.Context(), s.DB, a, id)
+	if !failure(w, r, err) {
+		send(w, 200, branch)
 	}
 }
 
@@ -289,18 +305,19 @@ func (s Server) addResourceMeter(w http.ResponseWriter, r *http.Request, a acces
 }
 
 func (s Server) readings(w http.ResponseWriter, r *http.Request, a access.Account) {
-	var branch int64
-	if value := r.URL.Query().Get("branch"); value != "" {
-		id, err := strconv.ParseInt(value, 10, 64)
-		if err != nil || id <= 0 {
-			problem(w, http.StatusBadRequest, "invalid-branch", "Проверьте номер отделения.")
-			return
-		}
-		branch = id
+	page, ok := readPage(w, r, 100)
+	if !ok {
+		return
 	}
-	result, err := metering.List(r.Context(), s.DB, a, branch, r.URL.Path == "/api/v1/my-readings")
+	filter, ok := intervalFilter(r, page.limit)
+	if !ok {
+		problem(w, 400, "invalid-filter", "Проверьте фильтры журнала показаний.")
+		return
+	}
+	filter.Offset = page.offset
+	result, err := metering.List(r.Context(), s.DB, a, filter, r.URL.Path == "/api/v1/my-readings")
 	if !failure(w, r, err) {
-		send(w, http.StatusOK, result)
+		sendPage(w, page, result)
 	}
 }
 
@@ -360,9 +377,20 @@ func (s Server) work(w http.ResponseWriter, r *http.Request, a access.Account) {
 		}
 		month += "-01"
 	}
-	result, err := operations.List(r.Context(), s.DB, a, month)
+	page, ok := readPage(w, r, 500)
+	if !ok {
+		return
+	}
+	day := r.URL.Query().Get("day")
+	if day != "" {
+		if _, err := time.Parse(time.DateOnly, day); err != nil {
+			problem(w, 400, "invalid-day", "Выберите день календаря.")
+			return
+		}
+	}
+	result, err := operations.List(r.Context(), s.DB, a, month, day, page.limit, page.offset, r.URL.Query().Get("mine") == "1")
 	if !failure(w, r, err) {
-		send(w, http.StatusOK, result)
+		sendPage(w, page, result)
 	}
 }
 
@@ -375,6 +403,7 @@ func (s Server) addWork(w http.ResponseWriter, r *http.Request, a access.Account
 		Resource string `json:"resource"`
 		Month    string `json:"month"`
 		Due      string `json:"due"`
+		Assignee string `json:"assignee"`
 	}
 	if !decode(w, r, &input) {
 		return
@@ -385,9 +414,13 @@ func (s Server) addWork(w http.ResponseWriter, r *http.Request, a access.Account
 		problem(w, http.StatusBadRequest, "work-date", "Укажите месяц и срок проверки.")
 		return
 	}
-	id, err := operations.Create(r.Context(), s.DB, a, input.BranchID, input.Resource, month, due)
+	id, scheduled, err := operations.Create(r.Context(), s.DB, a, input.BranchID, input.Resource, month, due, input.Assignee)
+	if errors.Is(err, operations.ErrWork) {
+		problem(w, 400, "invalid-work", err.Error())
+		return
+	}
 	if !failure(w, r, err) {
-		send(w, http.StatusOK, map[string]int64{"id": id})
+		send(w, http.StatusOK, map[string]any{"id": id, "due": scheduled})
 	}
 }
 

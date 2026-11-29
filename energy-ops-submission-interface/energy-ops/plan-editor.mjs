@@ -68,7 +68,7 @@ export function drawPlan(plan, target, editing) {
   target.replaceChildren();
   for (const [index, floor] of plan.entries()) {
     if (![floor.width, floor.length].every(value => Number.isFinite(value) && value > 0)) continue;
-    target.append(node('h3', 'Этаж ' + (index + 1) + ' · ' + number.format(floor.width) + ' × ' + number.format(floor.length) + ' м'));
+    target.append(node('h3', 'Этаж ' + (index + 1) + ', ' + number.format(floor.width) + ' × ' + number.format(floor.length) + ' м'));
     const scroll = node('div', null, 'plan-scroll');
     const map = node('div', null, 'building-plan');
     const ratio = floor.width / floor.length;
@@ -191,7 +191,7 @@ export function drawPlan(plan, target, editing) {
         caption.style.top = anchor.y * 100 + '%';
         sizeText.textContent = room.points || clipped.partial ? number.format(clipped.area) + ' м²'
           : number.format(room.width) + ' × ' + number.format(room.length) + ' м';
-        zone.title = room.name + ' · ' + sizeText.textContent;
+        zone.title = room.name + ', ' + sizeText.textContent;
       }
       roomUpdates.push(positionRoom);
       roomNodes[roomIndex] = zone;
@@ -206,14 +206,14 @@ export function drawPlan(plan, target, editing) {
         if (selected && !room.points) for (const [direction, label] of directions) {
           const resize = node('button', null, 'resize-room handle-' + direction);
           resize.type = 'button';
-          resize.setAttribute('aria-label', name + ' · ' + label);
+          resize.setAttribute('aria-label', name + ', ' + label);
           zone.append(resize);
           handles.push([resize, direction]);
         }
         if (selected && room.points) for (const [index] of room.points.entries()) {
           const handle = node('button', null, 'room-vertex');
           handle.type = 'button';
-          handle.setAttribute('aria-label', name + ' · вершина ' + (index + 1));
+          handle.setAttribute('aria-label', name + ', вершина ' + (index + 1));
           vertices.push(handle);
           let original;
           let moved;
@@ -326,7 +326,7 @@ export function drawPlan(plan, target, editing) {
             point[1] = (start[position][1] + movement * normal[1]) / floor.length;
           }
           movementTip.hidden = false;
-          movementTip.textContent = 'Смещение стены · ' + number.format(Math.abs(movement)) + ' м';
+          movementTip.textContent = 'Смещение стены, ' + number.format(Math.abs(movement)) + ' м';
           redraw();
         }, () => {
           movementTip.hidden = true;
@@ -454,7 +454,7 @@ export function drawPlan(plan, target, editing) {
         marker.style.top = placement.y / floor.length * 100 + '%';
         marker.style.width = opening.width / floor.width * 100 + '%';
         marker.style.transform = 'translate(-50%, -50%) rotate(' + placement.angle + 'deg)';
-        marker.title = openingTypes[opening.type] + ' · ' + number.format(opening.width) + ' м';
+        marker.title = openingTypes[opening.type] + ', ' + number.format(opening.width) + ' м';
         if (interactive) marker.setAttribute('aria-label', marker.title);
       }
       position();
@@ -509,10 +509,10 @@ export function drawPlan(plan, target, editing) {
         const clipped = clipRoomToOutline(floor, room);
         const measurement = room.points || clipped.partial ? number.format(clipped.area) + ' м²'
           : number.format(room.width) + ' × ' + number.format(room.length) + ' м';
-        dimensionsList.append(node('li', room.name + ' · ' + measurement));
+        dimensionsList.append(node('li', room.name + ', ' + measurement));
       }
       for (const opening of floor.openings ?? []) {
-        dimensionsList.append(node('li', openingTypes[opening.type] + ' · ' + number.format(opening.width) + ' м'));
+        dimensionsList.append(node('li', openingTypes[opening.type] + ', ' + number.format(opening.width) + ' м'));
       }
       target.append(dimensionsList);
     }
@@ -728,7 +728,7 @@ export function createPlanEditor(target, { canvas, floorCount, setSize, onFloorC
   }
 
   function reportConflicts(floor, pairs) {
-    const message = pairs.length ? 'Пересекаются зоны · ' + conflictingNames(floor, pairs).join(', ') + '.' : '';
+    const message = pairs.length ? 'Пересекаются зоны, ' + conflictingNames(floor, pairs).join(', ') + '.' : '';
     if (overlaps.textContent !== message) overlaps.textContent = message;
   }
 
@@ -738,7 +738,7 @@ export function createPlanEditor(target, { canvas, floorCount, setSize, onFloorC
     if (!plan.length || draft) return;
     try { validatePlan(plan, plan.length); }
     catch (error) {
-      if (!overlaps.textContent || !error.message.startsWith('Пересекаются зоны на этаже ' + (floorIndex + 1) + ' ·')) {
+      if (!overlaps.textContent || !error.message.startsWith('Пересекаются зоны на этаже ' + (floorIndex + 1) + ',')) {
         validation.textContent = error.message;
       }
       canvas.classList.add('invalid-plan');

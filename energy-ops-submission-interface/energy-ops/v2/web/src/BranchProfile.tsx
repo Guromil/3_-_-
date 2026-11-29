@@ -7,6 +7,7 @@ import { useCatalog } from './Settings';
 
 type Conditions = {
   climate:string; building:string; heating:string; equipment:string; weeklyHours:number|null;
+  equipmentCode?:string;
   powerHours:string; comfort:string; temperature:number|null; notes:string; photo:string;
 };
 type Region={id:number;name:string};
@@ -33,7 +34,9 @@ export function BranchProfile({branch,account}:{branch:Branch;account:Account}) 
       const current=query.data;
       if (!current) throw new Error('Карточка ещё загружается.');
       const conditions:Conditions={...current};
-      for (const [key] of fields) conditions[key]=String(data.get(key)??'');
+      for (const [key] of fields) if (key !== 'equipment') conditions[key]=String(data.get(key)??'');
+      conditions.equipmentCode = String(data.get('equipmentCode') ?? '');
+      if (!conditions.equipmentCode && data.get('preserveEquipment') !== 'yes') conditions.equipment = '';
       conditions.weeklyHours=data.get('weeklyHours')?Number(data.get('weeklyHours')):null;
       conditions.temperature=data.get('temperature')?Number(data.get('temperature')):null;
       conditions.notes=String(data.get('notes')??'');
@@ -42,7 +45,7 @@ export function BranchProfile({branch,account}:{branch:Branch;account:Account}) 
       if (file instanceof File&&file.size) conditions.photo=(await readFloorImage(file)).data;
       const payload={
         regionId:Number(data.get('regionId')),code:data.get('code'),name:data.get('name'),
-        type:data.get('type'),address:data.get('address'),area:String(data.get('area')).replace(',','.'),
+        typeCode:data.get('typeCode'),type:branch.type,address:data.get('address'),area:String(data.get('area')).replace(',','.'),
         floors:Number(data.get('floors')),hours:data.get('hours'),contact:data.get('contact'),conditions,
       };
       return request(path,{...post(payload),method:'PUT'});
@@ -68,15 +71,21 @@ export function BranchProfile({branch,account}:{branch:Branch;account:Account}) 
       <label>Регион<select name="regionId" defaultValue={branch.regionId} required>
         {regions.data?.map((item)=><option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>
-      <label>Тип отделения<input name="type" list="profile-types" defaultValue={branch.type} required maxLength={160}/></label>
-      <datalist id="profile-types">{catalog.data?.entries.filter((item)=>item.kind==='building').map((item)=><option key={item.code} value={item.label}/>)}</datalist>
+      <label>Тип отделения<select name="typeCode" defaultValue={branch.typeCode}>
+        {!branch.typeCode && <option value="">{branch.type}</option>}
+        {catalog.data?.entries.filter((item) => item.kind === 'building').map((item) => <option key={item.code} value={item.code}>{item.label}</option>)}
+      </select></label>
       <label>Адрес<input name="address" defaultValue={branch.address} required maxLength={160}/></label>
       <label>Площадь, м²<input name="area" inputMode="decimal" defaultValue={branch.area} required/></label>
       <label>Этажность<input name="floors" type="number" min={1} max={24} defaultValue={branch.floors} required/></label>
       <label>Режим работы<input name="hours" defaultValue={branch.hours} required maxLength={160}/></label>
       <label>Ответственный<input name="contact" defaultValue={branch.contact} required maxLength={160}/></label>
-      {fields.map(([key,label])=><label key={key}>{label}<input name={key} defaultValue={c[key]} maxLength={200} list={key==='equipment'?'profile-equipment':undefined}/></label>)}
-      <datalist id="profile-equipment">{catalog.data?.entries.filter((item)=>item.kind==='equipment').map((item)=><option key={item.code} value={item.label}/>)}</datalist>
+      {fields.filter(([key]) => key !== 'equipment').map(([key,label]) => <label key={key}>{label}<input name={key} defaultValue={c[key]} maxLength={200} /></label>)}
+      <label>Оборудование<select name="equipmentCode" defaultValue={c.equipmentCode ?? ''}>
+        <option value="">{c.equipmentCode ? 'Не задано' : c.equipment || 'Не задано'}</option>
+        {catalog.data?.entries.filter((item) => item.kind === 'equipment').map((item) => <option key={item.code} value={item.code}>{item.label}</option>)}
+      </select></label>
+      {!c.equipmentCode && c.equipment && <input type="hidden" name="preserveEquipment" value="yes" />}
       <label>Рабочих часов в неделю<input name="weeklyHours" type="number" min=".1" max={168} step=".1" defaultValue={c.weeklyHours??''}/></label>
       <label>Температура, °C<input name="temperature" type="number" min={-100} max={100} step=".1" defaultValue={c.temperature??''}/></label>
       <label>Фото отделения<input name="photo" type="file" accept="image/jpeg,image/png,image/webp"/></label>

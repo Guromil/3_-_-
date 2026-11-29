@@ -53,12 +53,12 @@ export function projectOpening(floor, { x, y, width = 0 }) {
 export function validateOutline(outline, title = 'Контур', limit = 64) {
   if (!Array.isArray(outline) || outline.length < 3 || outline.length > limit || outline.some(point =>
     !Array.isArray(point) || point.length !== 2 || point.some(value => !Number.isFinite(value) || value < 0 || value > 1))) {
-    throw new Error(title + ' · укажите от 3 до ' + limit + ' точек в границах фигуры.');
+    throw new Error(title + ', укажите от 3 до ' + limit + ' точек в границах фигуры.');
   }
   const segments = edges(outline);
   const area = segments.reduce((sum, [a, b]) => sum + a[0] * b[1] - b[0] * a[1], 0);
   if (Math.abs(area) < 1e-6 || segments.some(([a, b]) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6)) {
-    throw new Error(title + ' · совпадающие точки или нулевая площадь.');
+    throw new Error(title + ', совпадающие точки или нулевая площадь.');
   }
   for (const [index, [a, b]] of segments.entries()) {
     for (let next = index + 2; next < segments.length; next++) {
@@ -66,7 +66,7 @@ export function validateOutline(outline, title = 'Контур', limit = 64) {
       const [c, d] = segments[next];
       if ((cross(a, b, c) * cross(a, b, d) < 0 && cross(c, d, a) * cross(c, d, b) < 0) ||
           onSegment(a, b, c) || onSegment(a, b, d) || onSegment(c, d, a) || onSegment(c, d, b)) {
-        throw new Error(title + ' · линии пересекаются. Передвиньте точки на плане.');
+        throw new Error(title + ', линии пересекаются. Передвиньте точки на плане.');
       }
     }
   }
@@ -141,7 +141,7 @@ export function validPartition(floor, wall) {
 
 export const templates = {
   compact: {
-    label: 'Компактное ОПС · 12 × 10 м',
+    label: 'Компактное ОПС, 12 × 10 м',
     floors: [{ width: 12, length: 10, openings: [
       { type: 'door', x: 10, y: 10, width: 0.9 },
       { type: 'window', x: 4, y: 10, width: 1.4 }
@@ -150,14 +150,14 @@ export const templates = {
       room('Подсобка', 6, 0, 3, 3),
       room('Санузел', 9, 0, 3, 3),
       room('Служебный проход', 0, 3, 12, 1.4, 'passage'),
-      room('Окно 1 · Окно 2', 0, 4.4, 8, 1.4, 'service'),
+      room('Окно 1, Окно 2', 0, 4.4, 8, 1.4, 'service'),
       room('Операционный зал', 0, 5.8, 8, 4.2, 'public'),
       room('Зона ожидания', 8, 4.4, 4, 3.6, 'public'),
-      room('Тамбур · вход с улицы', 8, 8, 4, 2, 'entry')
+      room('Тамбур, вход с улицы', 8, 8, 4, 2, 'entry')
     ] }]
   },
   urban: {
-    label: 'Городское ОПС · 18 × 10 м',
+    label: 'Городское ОПС, 18 × 10 м',
     floors: [{ width: 18, length: 10,
       outline: [[2.5 / 18, 0], [1, 0], [1, 1], [0, 1], [0, 0.35], [2.5 / 18, 0.35]],
       openings: [
@@ -167,9 +167,9 @@ export const templates = {
         { type: 'window', x: 6, y: 10, width: 1.6 }
       ],
       rooms: [
-      room('Тамбур · вход с улицы', 0, 3.5, 2.5, 3, 'entry'),
+      room('Тамбур, вход с улицы', 0, 3.5, 2.5, 3, 'entry'),
       room('Клиентский зал и очередь', 2.5, 0, 7.5, 10, 'public'),
-      room('Окно 1 · Окно 2 · Окно 3', 10, 0, 2, 8, 'service'),
+      room('Окно 1, Окно 2, Окно 3', 10, 0, 2, 8, 'service'),
       room('Служебный проход', 12, 0, 1.6, 10, 'passage'),
       room('Сортировка и склад', 13.6, 0, 4.4, 6, 'stock'),
       room('Щитовая', 13.6, 6, 4.4, 2),
@@ -178,17 +178,17 @@ export const templates = {
     ] }]
   },
   central: {
-    label: 'Двухэтажное ОПС · 2 × 100 м²',
+    label: 'Двухэтажное ОПС, 2 × 100 м²',
     floors: [
       { width: 10, length: 10, rooms: [
         room('Склад и выдача', 0, 0, 5, 3, 'stock'),
         room('Санузел', 5, 0, 2.5, 3),
         room('Лестница', 7.5, 0, 2.5, 3, 'passage'),
         room('Служебный коридор', 0, 3, 10, 1.5, 'passage'),
-        room('Окно 1 · Окно 2 · Окно 3', 0, 4.5, 10, 1.5, 'service'),
+        room('Окно 1, Окно 2, Окно 3', 0, 4.5, 10, 1.5, 'service'),
         room('Операционный зал', 0, 6, 6.5, 4, 'public'),
         room('Ожидание', 6.5, 6, 3.5, 2, 'public'),
-        room('Тамбур · вход с улицы', 6.5, 8, 3.5, 2, 'entry')
+        room('Тамбур, вход с улицы', 6.5, 8, 3.5, 2, 'entry')
       ] },
       { width: 10, length: 10, rooms: [
         room('Архив', 0, 0, 4.5, 3, 'stock'),
@@ -242,7 +242,7 @@ export function validatePlan(plan, floorCount) {
       rooms.push({ name: name.trim(), type, x, y, width, length, ...(item.points ? { points: item.points } : {}) });
     }
     const conflicts = roomConflicts({ ...floor, rooms });
-    if (conflicts.length) throw new Error('Пересекаются зоны на этаже ' + (index + 1) + ' · ' + conflictingNames({ rooms }, conflicts).join(', ') + '.');
+    if (conflicts.length) throw new Error('Пересекаются зоны на этаже ' + (index + 1) + ', ' + conflictingNames({ rooms }, conflicts).join(', ') + '.');
     const walls = floor.walls ?? [];
     if (!Array.isArray(walls) || walls.length > 100) throw new Error('Допустимо до 100 нарисованных стен на этаж.');
     const savedWalls = walls.map((wall, position) => {

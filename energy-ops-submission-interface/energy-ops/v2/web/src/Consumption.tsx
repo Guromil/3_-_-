@@ -1,15 +1,17 @@
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
-import { post, request, type Account, type Branch } from './api';
+import { post, request, requestPage, type Account, type Branch } from './api';
 import { format, resources, rubles } from './Dashboard';
 import { useCatalog } from './Settings';
 import { usePeriodComparison } from './Analytics';
+import { Pager } from './Pager';
 
 type Interval = {
   branchId: number; branch: string; region: string; meterId: number; resource: string;
   name: string; unit: string; from: string; to: string; volume: string; perArea: string; amount: string | null;
-  startValue: string; endValue: string; rateKopecks: number | null;
+  startValue: string; endValue: string; rateKopecks: number | null; rateChange: string | null;
 };
 type ImportResult = {
   saved: boolean;
@@ -21,6 +23,7 @@ type SortColumn = typeof sortableColumns[number][0];
 
 export function Consumption({branch}: {branch?: Branch}) {
   const [params, setParams] = useSearchParams();
+  const [page,setPage] = useState(0);
   const [sort,setSort] = useState<{column: SortColumn; direction: 'ascending' | 'descending'}>({column:'to',direction:'descending'});
   const branches = useQuery({ queryKey: ['branches'], enabled: !branch, queryFn: () => request<Branch[]>('/branches') });
   const catalog = useCatalog();
@@ -30,15 +33,15 @@ export function Consumption({branch}: {branch?: Branch}) {
     filters.set('whole','1');
     filters.delete('region');
   }
-  const rows = useQuery({ queryKey: ['consumption',filters.toString()], queryFn: () => request<Interval[]>('/consumption?' + filters) });
+  filters.set('sort', sort.column);
+  filters.set('direction', sort.direction);
+  const rows = useQuery({ queryKey: ['consumption', filters.toString(), page], queryFn: () => requestPage<Interval>('/consumption',filters,page) });
   const totals = usePeriodComparison(branch,params.get('resource')??'',{from:params.get('from')??'',to:params.get('to')??''});
   const regions = [...new Map((branches.data ?? []).map((item) => [item.regionId, item.region]))];
   const options = catalog.data?.entries.filter((entry) => entry.kind === 'resource');
-  const ordered = [...(rows.data ?? [])].sort((a,b) => {
-    const sign = sort.direction === 'ascending' ? 1 : -1;
-    return sign * a[sort.column].localeCompare(b[sort.column],'ru') || b.to.localeCompare(a.to) || a.branch.localeCompare(b.branch,'ru');
-  });
+  const ordered = rows.data?.rows ?? [];
   function sortBy(column: SortColumn) {
+    setPage(0);
     setSort((previous) => ({column,direction:previous.column === column
       ? (previous.direction === 'ascending' ? 'descending' : 'ascending')
       : (column === 'to' ? 'descending' : 'ascending')}));
@@ -47,13 +50,14 @@ export function Consumption({branch}: {branch?: Branch}) {
     event.preventDefault();
     const submitted = new URLSearchParams();
     for (const [key,value] of new FormData(event.currentTarget)) if (value) submitted.set(key,String(value));
+    setPage(0);
     setParams(submitted);
   }
   return <>
     {branch?<div className="page-heading"><div><h2>Статистика по ресурсам</h2><p>Учитываются интервалы, целиком входящие в выбранные даты.</p></div>
       <Link to={`/readings?branch=${branch.id}`} className="secondary">Журнал показаний</Link></div>:
       <div className="page-heading"><div><h1>Потребление сети</h1><p>Расход между замерами, начисления и данные на м²</p></div>
-        <Link to="/exchange" className="primary">Импорт и выгрузка</Link></div>}
+      </div>}
     <form key={params.toString()} className="filter-band filter-wrap" onSubmit={apply}>
       {!branch&&<><label>Отделение<select name="branch" defaultValue={params.get('branch') ?? ''}><option value="">Все ОПС</option>
         {branches.data?.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>
@@ -80,11 +84,11 @@ export function Consumption({branch}: {branch?: Branch}) {
     </div>
     {rows.isPending && <p className="notice" role="status">Загружаем начисления…</p>}
     {rows.error && <p className="notice error" role="alert">{rows.error.message}</p>}
-    {rows.data && <>{rows.data.length === 0 ? <p className="notice">По этим условиям расход не найден.</p> :
+    {rows.data && <>{ordered.length === 0 ? <p className="notice">По этим условиям расход не найден.</p> :
       <div className="panel table-wrap" role="region" aria-label="Потребление и начисления" tabIndex={0}><table>
         <thead><tr>{sortableColumns.filter(([column])=>!branch||column!=='branch').map(([column,label])=><th scope="col" key={column} aria-sort={sort.column === column ? sort.direction : undefined}>
           <button className="sort-heading" type="button" onClick={()=>sortBy(column)}>{label}
-            {sort.column===column&&<span aria-hidden="true">{sort.direction==='ascending'?'↑':'↓'}</span>}
+            {sort.column===column&&(sort.direction==='ascending' ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />)}
           </button></th>)}{branch&&<><th>Начальный замер</th><th>Конечный замер</th></>}<th>Расход</th><th>На м²</th>{branch&&<th>Тариф</th>}<th>Стоимость</th></tr></thead>
         <tbody>{ordered.map((item) => <tr key={item.meterId+'-'+item.to}>
           {!branch&&<td><Link to={`/registry/${item.branchId}`}>{item.branch}</Link><small>{item.region}</small></td>}
@@ -92,13 +96,13 @@ export function Consumption({branch}: {branch?: Branch}) {
           {branch&&<><td>{format(Number(item.startValue),6)}</td><td>{format(Number(item.endValue),6)}</td></>}
           <td>{format(Number(item.volume),6)} {item.unit}</td><td>{format(Number(item.perArea),6)}</td>
           {branch&&<td>{rubles(item.rateKopecks,2)}</td>}
-          <td>{item.amount == null ? 'Нужен тариф или замер' : format(Number(item.amount),2)+' ₽'}</td>
+          <td>{item.amount == null ? item.rateChange ? 'Нужен замер на ' + item.rateChange.split('-').reverse().join('.') : 'Тариф отсутствует' : format(Number(item.amount),2)+' ₽'}</td>
         </tr>)}</tbody></table></div>}
-      {rows.data.length === 500 && <p className="muted">Показаны последние 500 интервалов. Для полного результата скачайте файл.</p>}</>}
+      <Pager page={page} more={rows.data.more} pending={rows.isFetching} onChange={setPage} /></>}
   </>;
 }
 
-export function Exchange({ account,demo }: { account: Account;demo?:boolean }) {
+export function Exchange({ account }: { account: Account }) {
   const [file,setFile] = useState<File | null>(null);
   const client = useQueryClient();
   const importFile = useMutation({
@@ -117,7 +121,7 @@ export function Exchange({ account,demo }: { account: Account;demo?:boolean }) {
   const valid = result && !result.saved && result.results.every((row) => row.status !== 'error');
   return <>
     <div className="page-heading"><div><h1>Импорт и выгрузка</h1><p>Показания в CSV и XLSX</p></div>
-      <Link to="/consumption" className="secondary">К потреблению</Link></div>
+    </div>
     <div className="feature-grid">
       {account.role!=='director' && <section className="panel record-panel">
         <h2>Импорт показаний</h2>
@@ -129,11 +133,14 @@ export function Exchange({ account,demo }: { account: Account;demo?:boolean }) {
         </form>
         {importFile.error && <p className="error" role="alert">{importFile.error.message}</p>}
       </section>}
-      <section className="panel record-panel"><h2>Шаблоны и данные</h2>
+      <section className="panel record-panel"><h2>Пустой шаблон показаний</h2>
         <div className="inline-actions padded">
-          <a className="secondary" href="/api/v1/export?format=xlsx&kind=template">Шаблон XLSX</a>
+          <a className="secondary" href="/api/v1/export?format=xlsx&kind=template">Скачать XLSX</a>
+          <a className="secondary" href="/api/v1/export?format=csv&kind=template">Скачать CSV</a>
+        </div>
+        <h2 className="export-heading">Выгрузка данных</h2>
+        <div className="inline-actions padded">
           <a className="secondary" href="/api/v1/export?format=csv&kind=meters">Список счётчиков</a>
-          {demo&&account.role!=='director'&&<a className="secondary" href="/api/v1/export?format=csv&kind=demo">Ноябрь 2026 · пример CSV</a>}
           <a className="secondary" href="/api/v1/export?format=xlsx">Потребление XLSX</a>
           <a className="secondary" href="/api/v1/export?format=csv">Потребление CSV</a>
         </div>
@@ -141,7 +148,7 @@ export function Exchange({ account,demo }: { account: Account;demo?:boolean }) {
     </div>
     {result && <section className="panel record-panel">
       <h2>{result.saved ? 'Показания сохранены' : 'Проверка файла'}</h2>
-      <p role="status">{result.results.length} строк · ошибок {result.results.filter((row)=>row.status==='error').length}</p>
+      <p role="status">{result.results.length} строк, ошибок {result.results.filter((row)=>row.status==='error').length}</p>
       <div className="table-wrap" role="region" aria-label="Строки файла" tabIndex={0}><table>
         <thead><tr><th>Строка</th><th>Счётчик</th><th>Дата</th><th>Значение</th><th>Результат</th></tr></thead>
         <tbody>{result.results.map((row)=><tr key={row.row}><td>{row.row}</td><td>{row.meterId || '—'}</td>

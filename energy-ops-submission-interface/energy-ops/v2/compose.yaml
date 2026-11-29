@@ -26,8 +26,8 @@ services:
       DATABASE_URL: "sslmode=disable"
       HTTP_ADDR: ":8090"
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://127.0.0.1:8088}
-      DEMO_PASSWORD: ${DEMO_PASSWORD:-Energy-demo-2026}
-      ENERGY_MODE: ${ENERGY_MODE:-demo}
+      ENERGY_TEST_PASSWORD: ${ENERGY_TEST_PASSWORD:-Energy-test-2026}
+      ENERGY_MODE: ${ENERGY_MODE:-test}
       ENERGY_ADMIN_PASSWORD: ${ENERGY_ADMIN_PASSWORD:-}
       SECURE_COOKIE: ${SECURE_COOKIE:-0}
       ENERGY_OLLAMA_URL: ${ENERGY_OLLAMA_URL:-}
@@ -46,7 +46,7 @@ services:
       context: ..
       dockerfile: v2/web/Dockerfile
     ports:
-      - "127.0.0.1:${WEB_PORT:-8088}:8080"
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8088}:8080"
     depends_on:
       api:
         condition: service_healthy

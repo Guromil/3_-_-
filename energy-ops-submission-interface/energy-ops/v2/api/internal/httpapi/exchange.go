@@ -41,7 +41,11 @@ func (s Server) importReadings(w http.ResponseWriter, r *http.Request, a access.
 
 func intervalFilter(r *http.Request, limit int) (metering.Filter, bool) {
 	q := r.URL.Query()
-	filter := metering.Filter{Resource: q.Get("resource"), From: q.Get("from"), To: q.Get("to"), Limit: limit}
+	filter := metering.Filter{Resource: q.Get("resource"), From: q.Get("from"), To: q.Get("to"), Limit: limit, Sort: q.Get("sort"), Direction: q.Get("direction")}
+	if filter.Sort != "" && filter.Sort != "branch" && filter.Sort != "to" && filter.Sort != "name" ||
+		filter.Direction != "" && filter.Direction != "ascending" && filter.Direction != "descending" {
+		return filter, false
+	}
 	for key, target := range map[string]*int64{"branch": &filter.Branch, "region": &filter.Region, "meter": &filter.Meter} {
 		if q.Get(key) == "" {
 			continue
@@ -76,15 +80,20 @@ func wholeIntervals(r *http.Request, filter *metering.Filter) {
 }
 
 func (s Server) consumption(w http.ResponseWriter, r *http.Request, a access.Account) {
-	filter, ok := intervalFilter(r, 500)
+	page, ok := readPage(w, r, 500)
+	if !ok {
+		return
+	}
+	filter, ok := intervalFilter(r, page.limit)
 	if !ok {
 		problem(w, 400, "invalid-filter", "Проверьте даты и фильтры расходов.")
 		return
 	}
 	wholeIntervals(r, &filter)
+	filter.Offset = page.offset
 	result, err := metering.Intervals(r.Context(), s.DB, a, filter)
 	if !failure(w, r, err) {
-		send(w, 200, result)
+		sendPage(w, page, result)
 	}
 }
 
@@ -97,22 +106,6 @@ func (s Server) exportReadings(w http.ResponseWriter, r *http.Request, a access.
 	}
 	var rows [][]any
 	switch kind {
-	case "demo":
-		if !allowed(w, s.Demo && a.CanWriteReadings()) {
-			return
-		}
-		example, err := metering.DemoNovember(r.Context(), s.DB, a)
-		if failure(w, r, err) {
-			return
-		}
-		if len(example) == 0 {
-			problem(w, 404, "example-empty", "Для ваших отделений нет демопримера.")
-			return
-		}
-		rows = [][]any{{"meter", "day", "value"}}
-		for _, item := range example {
-			rows = append(rows, []any{item.MeterID, item.Day, numberCell(item.Value)})
-		}
 	case "template":
 		rows = [][]any{{"meter", "day", "value"}}
 	case "meters":

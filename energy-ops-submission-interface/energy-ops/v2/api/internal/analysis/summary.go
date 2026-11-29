@@ -104,16 +104,16 @@ func BuildWithScope(ctx context.Context, db *pgxpool.Pool, a access.Account, mon
 			SELECT d::date AS month,(d+interval '1 month')::date AS finish
 			FROM generate_series($4::date::timestamp,$5::date::timestamp,interval '1 month') d
 		)
-		SELECT b.id,b.region_id,b.name,b.region,b.branch_type,p.month,b.area::float8,c.heating_degree_days,c.visitors,
+		SELECT b.id,b.region_id,b.name,b.region,COALESCE(b.branch_type_code,b.branch_type),p.month,b.area::float8,c.heating_degree_days,c.visitors,
 		       COALESCE(c.visitor_source,'visitors'),
 		       COALESCE(profile.details->>'climate',''),COALESCE(profile.details->>'building',''),
-		       COALESCE(profile.details->>'heating',''),COALESCE(profile.details->>'equipment',''),
+		       COALESCE(profile.details->>'heating',''),COALESCE(NULLIF(profile.details->>'equipmentCode',''),profile.details->>'equipment',''),
 		       (profile.details->>'weeklyHours')::float8,
 		       count(m.id)::int,
 		       CASE WHEN count(m.id)>0 AND count(hi.value-lo.value)=count(m.id)
 		            THEN sum(hi.value-lo.value)::float8 END AS used,
-		       CASE WHEN count(m.id)>0 AND count(hi.value-lo.value)=count(m.id) AND rate.kopecks IS NOT NULL
-		            THEN sum(round((hi.value-lo.value)*rate.kopecks))::bigint END AS cost,
+		       CASE WHEN count(m.id)>0 AND count(hi.value-lo.value)=count(m.id) AND count(bill.kopecks)=count(m.id)
+		            THEN sum(bill.kopecks)::bigint END AS cost,
 		       rate.kopecks
 		FROM scoped b CROSS JOIN months p
 		LEFT JOIN branch_profiles profile ON profile.branch_id=b.id
@@ -122,13 +122,22 @@ func BuildWithScope(ctx context.Context, db *pgxpool.Pool, a access.Account, mon
 		LEFT JOIN readings lo ON lo.meter_id=m.id AND lo.day=p.month
 		LEFT JOIN readings hi ON hi.meter_id=m.id AND hi.day=p.finish
 		LEFT JOIN LATERAL (
-			SELECT t.kopecks FROM tariffs t WHERE t.region_id=b.region_id AND t.resource_code=$6 AND t.starts<=p.month
-			AND NOT EXISTS (
-				SELECT 1 FROM tariffs n WHERE n.region_id=b.region_id AND n.resource_code=$6 AND n.starts>p.month AND n.starts<p.finish
-			)
-			ORDER BY t.starts DESC LIMIT 1
+			SELECT interval_tariff(b.region_id,$6,p.month,p.finish) AS kopecks
 		) rate ON true
-		GROUP BY b.id,b.region_id,b.name,b.region,b.branch_type,p.month,b.area,c.heating_degree_days,c.visitors,c.visitor_source,profile.details,rate.kopecks
+		LEFT JOIN LATERAL (
+			SELECT (
+				SELECT CASE WHEN count(amount)=count(*) THEN sum(amount) END FROM (
+					SELECT round((value-previous)*interval_tariff(b.region_id,$6,starts,day)) AS amount
+					FROM (
+						SELECT day,value,lag(day) OVER w AS starts,lag(value) OVER w AS previous
+						FROM readings WHERE lo.value IS NOT NULL AND hi.value IS NOT NULL
+						AND meter_id=m.id AND day BETWEEN p.month AND p.finish
+						WINDOW w AS (ORDER BY day)
+					) readings_in_month WHERE starts IS NOT NULL
+				) intervals
+			) AS kopecks
+		) bill ON true
+		GROUP BY b.id,b.region_id,b.name,b.region,b.branch_type,b.branch_type_code,p.month,b.area,c.heating_degree_days,c.visitors,c.visitor_source,profile.details,rate.kopecks
 		ORDER BY p.month,b.id
 	`, a.RegionID, a.BranchID, region, from, month, resource, network)
 	if err != nil {
@@ -271,8 +280,12 @@ func identify(records []measurement, resource string, network bool, region int64
 		alert := Alert{BranchID: target.id, Name: target.name, Region: target.region, Actual: *target.used,
 			Baseline: baseline * denominator, Threshold: threshold * denominator,
 			Deviation: (normalized/baseline - 1) * 100, Peers: len(peers)}
-		if target.rate != nil {
-			excess := (alert.Actual - alert.Baseline) * float64(*target.rate)
+		if target.cost != nil && alert.Actual > 0 {
+			rate := float64(*target.cost) / alert.Actual
+			if target.rate != nil {
+				rate = float64(*target.rate)
+			}
+			excess := (alert.Actual - alert.Baseline) * rate
 			excessKopecks := int64(math.Round(excess))
 			savingsKopecks := int64(math.Round(excess * 0.35))
 			alert.ExcessKopecks = &excessKopecks

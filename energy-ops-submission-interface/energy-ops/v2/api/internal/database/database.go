@@ -14,13 +14,13 @@ import (
 //go:embed *.sql
 var migrations embed.FS
 
-//go:embed demo.sql.txt
-var demoSQL string
+//go:embed fixtures.sql.txt
+var fixturesSQL string
 
-//go:embed demo-plans.json
-var demoPlans []byte
+//go:embed fixture-plans.json
+var fixturePlans []byte
 
-func SeedDemo(ctx context.Context, db *pgxpool.Pool, password string) error {
+func SeedFixtures(ctx context.Context, db *pgxpool.Pool, password string) error {
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		return err
@@ -34,22 +34,32 @@ func SeedDemo(ctx context.Context, db *pgxpool.Pool, password string) error {
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(61296002)"); err != nil {
 		return err
 	}
-	var populated bool
-	if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM branches)").Scan(&populated); err != nil {
+	var populated, hasAccounts, hasFixtures bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM branches),EXISTS(SELECT 1 FROM accounts),
+		EXISTS(SELECT 1 FROM branches WHERE code BETWEEN 'OPS-001' AND 'OPS-007' AND address LIKE 'Учебная улица,%')`).
+		Scan(&populated, &hasAccounts, &hasFixtures); err != nil {
 		return err
 	}
+	if (populated || hasAccounts) && !hasFixtures {
+		return fmt.Errorf("use a separate PostgreSQL database for test accounts")
+	}
 	if !populated {
-		if _, err := tx.Exec(ctx, demoSQL); err != nil {
-			return fmt.Errorf("demo data: %w", err)
+		if _, err := tx.Exec(ctx, fixturesSQL); err != nil {
+			return fmt.Errorf("fixtures: %w", err)
 		}
 	}
+	if _, err := tx.Exec(ctx, `UPDATE branches b SET branch_type_code=d.code FROM dictionaries d
+		WHERE d.kind='building' AND d.label=b.branch_type AND b.branch_type_code IS NULL
+		AND b.address LIKE 'Учебная улица,%'`); err != nil {
+		return err
+	}
 	if err := seedPlans(ctx, tx); err != nil {
-		return fmt.Errorf("demo plans: %w", err)
+		return fmt.Errorf("fixture plans: %w", err)
 	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO branch_profiles(branch_id,details)
 		SELECT b.id,jsonb_build_object('climate',CASE WHEN b.code='OPS-007' THEN 'Тёплый' ELSE 'Холодный' END,
-			'building','Кирпич, типовое утепление','heating','Центральное','equipment','Стандартное ОПС','weeklyHours',54)
+			'building','Кирпич, типовое утепление','heating','Центральное','equipment','Стандартное ОПС','equipmentCode','standard','weeklyHours',54)
 		FROM branches b WHERE b.code BETWEEN 'OPS-001' AND 'OPS-007' AND b.address LIKE 'Учебная улица,%'
 		ON CONFLICT(branch_id) DO NOTHING
 	`)
@@ -86,8 +96,9 @@ func SeedDemo(ctx context.Context, db *pgxpool.Pool, password string) error {
 	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO accounts(login,name,role,password_hash,branch_id)
-		SELECT 'employee','Сотрудник ОПС Кедровое','employee',$1,id
-		FROM branches WHERE code='OPS-001' ON CONFLICT DO NOTHING
+		SELECT t.login,'Сотрудник ' || b.name,'employee',$1,b.id
+		FROM (VALUES ('employee','OPS-001'),('employee_east','OPS-009'),('employee_south','OPS-007')) t(login,code)
+		JOIN branches b ON b.code=t.code ON CONFLICT DO NOTHING
 	`, hash)
 	if err != nil {
 		return err
@@ -101,7 +112,7 @@ func seedPlans(ctx context.Context, tx pgx.Tx) error {
 		Name   string
 		Floors []json.RawMessage
 	}
-	if err := json.Unmarshal(demoPlans, &plans); err != nil {
+	if err := json.Unmarshal(fixturePlans, &plans); err != nil {
 		return err
 	}
 	for _, plan := range plans {
@@ -110,14 +121,14 @@ func seedPlans(ctx context.Context, tx pgx.Tx) error {
 			return err
 		}
 		_, err = tx.Exec(ctx, `
-			WITH demo_branch AS (
+			WITH fixture_branch AS (
 				UPDATE branches b SET floors=$3 WHERE b.code=$1 AND b.name=$2
 					AND b.address LIKE 'Учебная улица,%'
 					AND NOT EXISTS (SELECT 1 FROM branch_plans p WHERE p.branch_id=b.id)
 				RETURNING id
 			)
 			INSERT INTO branch_plans(branch_id,revision,floors)
-			SELECT id,1,$4 FROM demo_branch ON CONFLICT DO NOTHING
+			SELECT id,1,$4 FROM fixture_branch ON CONFLICT DO NOTHING
 		`, plan.Code, plan.Name, len(plan.Floors), payload)
 		if err != nil {
 			return err

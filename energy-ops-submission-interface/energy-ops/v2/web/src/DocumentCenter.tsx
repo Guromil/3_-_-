@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
-import { readFloorImage } from '../../../plan-editor.mjs';
 import { post, request, type Account, type Branch, type Meter } from './api';
 import { canManage, format, rubles } from './Dashboard';
 import { Result } from './Settings';
@@ -26,9 +25,31 @@ function asDataURL(file:File):Promise<string> {
 }
 
 export async function recognize(file:File,receipt:boolean) {
-  const image=await readFloorImage(file);
-  const jpeg=await fetch(image.data).then((result)=>result.blob());
-  return request<{value:string;fields?:Record<string,string>;text?:string}>('/ocr/'+(receipt?'receipt':'meter'),{method:'POST',body:jpeg});
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || !file.size || file.size > 12_000_000) {
+    throw new Error('Выберите JPG, PNG или WebP размером до 12 МБ.');
+  }
+  const image = await createImageBitmap(file).catch(() => { throw new Error('Файл изображения не удалось прочитать.'); });
+  try {
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d', { alpha: false });
+    if (!context) throw new Error('Браузер не смог подготовить изображение.');
+    const limit = Math.min(1, 2400 / Math.max(image.width, image.height));
+    for (const scale of [limit, limit * .8, limit * .65]) {
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const jpeg = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', .91));
+      if (jpeg?.type === 'image/jpeg' && jpeg.size <= 2_000_000) {
+        return request<{ value: string; fields?: Record<string,string>; text?: string }>('/ocr/' + (receipt ? 'receipt' : 'meter'),
+          { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: jpeg });
+      }
+    }
+    throw new Error('Используйте снимок меньшего размера.');
+  } finally {
+    image.close();
+  }
 }
 
 export function BranchDocuments({branch,canEdit}:{branch:Branch;canEdit:boolean}) {
@@ -83,7 +104,7 @@ export function DocumentCenter({account}:{account:Account}) {
   const print=params.get('print')==='1';
   return <>
     <div className="page-heading no-print"><div><h1>Документация</h1><p>Паспорта объектов и отчёты по затратам</p></div>
-      <Link className="primary" to={`/reconciliation?branch=${branch?.id??''}`}>Сверить квитанцию</Link></div>
+    </div>
     <div className="filter-band no-print"><label>Отделение<select value={branch?.id??''}
       onChange={(event)=>setParams({branch:event.target.value,...(print?{print:'1'}:{})})}>
       {branches.data?.map((item)=><option value={item.id} key={item.id}>{item.name}</option>)}
@@ -118,7 +139,7 @@ function PrintReport({branch,account}:{branch:Branch;account:Account}) {
       <button className="primary" disabled={mode==='charges'&&(!valid||!report.data)} onClick={()=>window.print()}>Печать / PDF</button>
     </div>
     <h2>{mode==='charges'?'Отчёт по начислениям':'Планировка и условия эксплуатации'}</h2>
-    <p><strong>{branch.name}</strong>{mode==='charges'&&valid?' · '+from+' — '+to:''}</p>
+    <p><strong>{branch.name}</strong>{mode==='charges'&&valid?', '+from+' — '+to:''}</p>
     <dl className="fact-grid branch-facts"><div><dt>Адрес</dt><dd>{branch.address}</dd></div>
       <div><dt>Площадь</dt><dd>{branch.area} м²</dd></div><div><dt>Ответственный</dt><dd>{branch.contact}</dd></div></dl>
     {mode==='passport'?<div className="section-stack"><BranchPlan branch={branch} canEdit={false}/>
@@ -164,7 +185,7 @@ export function Reconciliation({account}:{account:Account}) {
   const branch=branches.data?.find((item)=>String(item.id)===params.get('branch'))??branches.data?.[0];
   return <>
     <div className="page-heading"><div><h1>Сверка с поставщиком</h1><p>Сравнение начислений и замеров с квитанцией</p></div>
-      <Link className="secondary" to="/documents">К документам</Link></div>
+    </div>
     <div className="filter-band"><label>Отделение<select value={branch?.id??''} onChange={(event)=>setParams({branch:event.target.value})}>
       {branches.data?.map((item)=><option value={item.id} key={item.id}>{item.name}</option>)}
     </select></label></div>
@@ -186,7 +207,6 @@ function BillForm({branch,meters,canWrite}:{branch:Branch;meters:Meter[];canWrit
     mutationFn:(file:File)=>recognize(file,true),
     onSuccess:(data)=>{setResult(null);setDraft((old)=>({...old,...data.fields}));},
   });
-  const heat=meters.find((meter)=>meter.resource==='heat');
   function submit(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields=Object.fromEntries(new FormData(event.currentTarget));
@@ -197,9 +217,6 @@ function BillForm({branch,meters,canWrite}:{branch:Branch;meters:Meter[];canWrit
   return <div className="section-stack">
     {canWrite&&<section className="panel record-panel"><h2>Квитанция поставщика</h2>
       <div className="inline-actions padded">
-        {branch.code==='OPS-001'&&heat&&<button className="secondary" disabled={compare.isPending} onClick={()=>{
-          setResult(null);setDraft({meterId:heat.id,supplier:'Учебный поставщик',reference:'Т-2026-10',from:'2026-10-01',to:'2026-11-01',volume:'9.1',amount:'24297',tariff:'2670'});
-        }}>Заполнить демопример</button>}
         <label>Распознать квитанцию<input type="file" accept="image/jpeg,image/png,image/webp" disabled={ocr.isPending}
           onChange={(event)=>{const file=event.target.files?.[0];if(file)ocr.mutate(file);}}/></label>
       </div>
@@ -228,8 +245,8 @@ function BillForm({branch,meters,canWrite}:{branch:Branch;meters:Meter[];canWrit
       {history.error&&<p role="alert" className="error">{history.error.message}</p>}
       {history.data?.length===0&&<p className="muted">Сохранённых сверок пока нет.</p>}
       {history.data?.map((item)=><details className="history-row" key={item.id}>
-        <summary>{item.invoice.reference} · {item.invoice.supplier} · {statuses[item.status]}</summary>
-        <p className="muted">{item.invoice.from} — {item.invoice.to} · {item.reviewer}</p><CheckTable result={item}/></details>)}
+        <summary>{item.invoice.reference}, {item.invoice.supplier}, {statuses[item.status]}</summary>
+        <p className="muted">{item.invoice.from} — {item.invoice.to}, {item.reviewer}</p><CheckTable result={item}/></details>)}
     </section>
   </div>;
 }
