@@ -176,6 +176,36 @@
           <button>Рассчитать сценарий</button><p role="status"></p>
         </form>
       </details>
+      <details class="panel" id="payback-panel"><summary>Окупаемость оборудования</summary>
+        <p id="payback-scope"></p>
+        <div class="split-layout payback-layout">
+          <form class="editor" id="payback-form">
+            <fieldset class="payback-fields">
+              <legend>Затраты и срок службы</legend>
+              <label>Оборудование, ₽<input name="price" type="number" min="0" max="1000000000000" step="0.01" required placeholder="Например, 90000"></label>
+              <label>Монтаж и пусконаладка, ₽<input name="installation" type="number" min="0" max="1000000000000" step="0.01" required value="0"></label>
+              <label>Обслуживание за год, ₽<input name="maintenance" type="number" min="0" max="1000000000000" step="0.01" required value="0"></label>
+              <label>Срок службы, лет<input name="years" type="number" min="1" max="30" step="1" required value="5"></label>
+            </fieldset>
+            <label>Источник ожидаемой экономии<select name="source"><option value="manual">Введу сумму за год</option><option value="history">Рассчитать по начислениям за год</option></select></label>
+            <label id="payback-manual">Экономия за год до вычета обслуживания, ₽<input name="annualSaving" type="number" min="0" max="1000000000000" step="0.01" required placeholder="Например, 30000"></label>
+            <div class="editor" id="payback-history" hidden>
+              <label>Ожидаемое снижение расхода, %<input name="reduction" type="number" min="0" max="100" step="0.01" value="10" required disabled></label>
+              <p>Возьмём расходы выбранного ОПС по выбранному ресурсу за 12 месяцев, включая месяц из фильтра выше. Нужны показания и действовавшие тарифы за весь период.</p>
+            </div>
+            <div class="actions"><button type="submit">Рассчитать окупаемость</button><button type="button" class="secondary-button" id="payback-example" hidden>Заполнить пример</button></div>
+            <p role="status" class="payback-error"></p>
+          </form>
+          <section class="payback-result" id="payback-result" aria-labelledby="payback-title">
+            <h2 id="payback-title">Результат расчёта</h2>
+            <div id="payback-output" aria-live="polite"><p>Укажите стоимость оборудования и ожидаемую экономию. Здесь появятся срок окупаемости и итог за весь срок службы.</p></div>
+            <details class="peer-details"><summary>Как считается окупаемость</summary>
+              <p>Вложения — оборудование и монтаж. Чистая экономия за год — снижение начислений за вычетом годового обслуживания. Для срока окупаемости делим вложения на чистую экономию и округляем срок вверх до целого месяца.</p>
+              <p>В сценарии экономия распределяется равномерно по месяцам. Тарифы и расходы считаем постоянными. Итог приведён без дисконтирования.</p>
+            </details>
+          </section>
+        </div>
+      </details>
       <details class="panel"><summary>Расход тепла до и после работ</summary>
         <form class="editor compact-form" id="effect-form">
           <label>Первый месяц периода до работ<input name="before" type="month" required></label>

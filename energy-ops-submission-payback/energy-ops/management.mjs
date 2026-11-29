@@ -49,6 +49,9 @@ export function setupManagement({ request, getNetwork, refresh, fill, getSession
   const parameters = $('benchmark-profile');
   const context = $('benchmark-context');
   const forecast = $('forecast-form');
+  const payback = $('payback-form');
+  const paybackOutput = $('payback-output');
+  const paybackPrompt = paybackOutput.firstElementChild.textContent;
   const work = $('work-form');
   const registry = $('dictionary-form');
   const custom = $('custom-field-form');
@@ -59,6 +62,9 @@ export function setupManagement({ request, getNetwork, refresh, fill, getSession
   let workDraft;
   let customBranch;
   let analysisVersion = 0;
+  let paybackVersion = 0;
+  let paybackContext;
+  let paybackAccount;
   let reviewVersion = 0;
   let reviewed;
   let explicitReferenceMonth = false;
@@ -112,6 +118,19 @@ export function setupManagement({ request, getNetwork, refresh, fill, getSession
     if (filters.has('resource') && getNetwork().resources.some(item => item.id === filters.get('resource'))) query.elements.resource.value = filters.get('resource');
     if (/^\d{4}-(0[1-9]|1[0-2])$/.test(filters.get('month'))) query.elements.month.value = filters.get('month');
     if (filters.has('scope')) query.elements.scope.value = filters.get('scope') === 'region' ? 'region' : 'network';
+    const login = session().account?.login;
+    if (paybackAccount !== login) {
+      paybackAccount = login;
+      payback.reset();
+      syncPaybackSource();
+      clearPayback();
+    }
+    $('payback-example').hidden = !getNetwork().demo;
+    syncPaybackContext();
+    if (filters.get('tool') === 'payback') {
+      $('payback-panel').open = true;
+      requestAnimationFrame(() => { if (onRoute()) $('payback-panel').scrollIntoView({ block: 'start' }); });
+    }
     $('benchmark-tools').hidden = !canEdit();
     const assistant = $('assistant-form');
     if (!session().assistant) assistant.querySelector('[role=status]').textContent = 'Доступно объяснение расчёта. Для свободного диалога подключите локальную модель Ollama.';
@@ -208,6 +227,7 @@ export function setupManagement({ request, getNetwork, refresh, fill, getSession
   query.addEventListener('submit', event => { event.preventDefault(); renderAnalysis(); });
   for (const field of ['branch', 'resource', 'month', 'scope']) query.elements[field].addEventListener('change', () => {
     for (const form of [parameters, context, forecast]) form.querySelector('[role=status]').textContent = '';
+    syncPaybackContext();
     renderAnalysis();
   });
 
@@ -331,6 +351,88 @@ export function setupManagement({ request, getNetwork, refresh, fill, getSession
     const row = await request(analysisPath('forecast') + '&' + new URLSearchParams(values));
     status.textContent = row.message ?? ('Прогноз: ' + format(row.baseline) + '. После снижения: ' + format(row.scenario) +
       '. Экономия: ' + (row.saving == null ? 'тариф отсутствует' : rub.format(row.saving)) + '. База: ' + formatDay(row.referenceMonth) + '.');
+  });
+  function clearPayback() {
+    paybackVersion++;
+    payback.querySelector('[role=status]').textContent = '';
+    paybackOutput.replaceChildren(el('p', paybackPrompt));
+  }
+
+  function syncPaybackContext() {
+    const { branch, resource, month } = data(query);
+    const contextKey = [branch, resource, month].join('/');
+    const selected = [query.elements.branch.selectedOptions[0]?.text, query.elements.resource.selectedOptions[0]?.text, month && monthLabel(month + '-01')];
+    $('payback-scope').textContent = branch ? selected.filter(Boolean).join(' · ') : 'Выберите отделение в фильтре аналитики.';
+    if (paybackContext === contextKey) return;
+    paybackContext = contextKey;
+    clearPayback();
+  }
+
+  function syncPaybackSource() {
+    const history = payback.elements.source.value === 'history';
+    $('payback-manual').hidden = payback.elements.annualSaving.disabled = history;
+    $('payback-history').hidden = payback.elements.reduction.disabled = !history;
+  }
+
+  function drawPayback(row) {
+    const caption = {
+      recovered: 'Окупаемость в пределах срока службы.',
+      beyond_lifetime: 'Оборудование не окупится за указанный срок службы.',
+      no_positive_savings: 'Окупаемости нет. Годовая экономия не покрывает обслуживание.'
+    };
+    const note = el('p', caption[row.status]);
+    note.dataset.payback = row.status;
+    const metrics = el('dl', undefined, 'anomaly-metrics');
+    const years = Math.floor(row.paybackMonths / 12);
+    const months = row.paybackMonths % 12;
+    const duration = row.paybackMonths === 0 ? 'Сразу' : [years && years + ' г.', months && months + ' мес.'].filter(Boolean).join(' ');
+    for (const [label, value] of [['Срок окупаемости', row.paybackMonths == null ? '—' : duration],
+      ['Вложения', rub.format(row.investment)], ['Экономия до обслуживания за год', rub.format(row.annualSaving)],
+      ['Обслуживание за год', rub.format(row.annualMaintenance)], ['Чистая экономия за год', rub.format(row.annualNet)],
+      ['Итог за срок службы', rub.format(row.lifetimeNet)]]) {
+      const metric = el('div');
+      metric.append(el('dt', label), el('dd', value));
+      metrics.append(metric);
+    }
+    paybackOutput.replaceChildren(note, metrics);
+    if (row.history) {
+      const { start, end, baselineCost, reduction } = row.history;
+      const lastDay = new Date(end + 'T00:00:00Z');
+      lastDay.setUTCDate(0);
+      paybackOutput.append(el('p', 'База начислений — ' + rub.format(baselineCost) + ' с ' + formatDay(start) + ' по ' +
+        formatDay(lastDay.toISOString().slice(0, 10)) + '. Ожидаемое снижение — ' + format(reduction) + '%.'));
+    }
+    const flow = el('details', undefined, 'peer-details');
+    flow.append(el('summary', 'Денежный поток по годам'), table(['Год', 'Чистый поток', 'Накопленный итог'], row.cashFlow.map(item =>
+      [item.year ? String(item.year) : 'Монтаж', rub.format(item.movement), rub.format(item.balance)])));
+    paybackOutput.append(flow);
+  }
+
+  payback.addEventListener('input', () => {
+    if (paybackOutput.firstElementChild.textContent !== paybackPrompt || payback.querySelector('[role=status]').textContent) clearPayback();
+  });
+  payback.elements.source.addEventListener('change', () => { syncPaybackSource(); clearPayback(); });
+  $('payback-example').addEventListener('click', () => {
+    for (const [key, value] of Object.entries({ source: 'manual', price: '90000', installation: '30000', maintenance: '6000', annualSaving: '36000', years: '5' })) {
+      payback.elements[key].value = value;
+    }
+    syncPaybackSource();
+    clearPayback();
+    payback.requestSubmit(payback.querySelector('button[type=submit]'));
+  });
+  formAction(payback, async (values, status) => {
+    if (!query.elements.branch.value) throw new Error('Выберите отделение в фильтре аналитики.');
+    const version = ++paybackVersion;
+    paybackOutput.replaceChildren(el('p', 'Считаем окупаемость…'));
+    try {
+      const row = await request(analysisPath('payback'), post(values));
+      if (version === paybackVersion) drawPayback(row);
+    } catch (error) {
+      if (version === paybackVersion) {
+        clearPayback();
+        status.textContent = error.message;
+      }
+    }
   });
   formAction($('effect-form'), async (values, status) => {
     values.before += '-01';

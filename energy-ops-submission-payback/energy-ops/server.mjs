@@ -14,6 +14,7 @@ import { initReconciliation, reconcileBill, reconciliationHistory } from './reco
 import { accountDetails, initAccountDetails, saveAccountProfile, savePreferences } from './account.mjs';
 import { equipmentCard, equipmentList, replaceEquipment, saveEquipment, seedEquipment } from './equipment.mjs';
 import { smtpTransport, startReminders } from './reminders.mjs';
+import { calculatePayback } from './payback.mjs';
 
 const demo = process.argv.includes('--demo');
 const host = process.env.ENERGY_HOST || '127.0.0.1';
@@ -182,12 +183,18 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && pathname === '/api/network') {
       return respond(200, networkData(allowed, account));
     }
-    const branchManagement = /^\/api\/branches\/(\d+)\/(benchmark|context|custom|forecast|effect|assistant)$/.exec(pathname);
+    const branchManagement = /^\/api\/branches\/(\d+)\/(benchmark|context|custom|forecast|effect|assistant|payback)$/.exec(pathname);
     const reconciliation = /^\/api\/branches\/(\d+)\/reconciliations$/.exec(pathname);
     const chargeReport = /^\/api\/branches\/(\d+)\/charge-alerts$/.exec(pathname);
     const task = /^\/api\/work\/(\d+)$/.exec(pathname);
     const comparison = { regional: searchParams.get('scope') === 'region' };
     if (branchManagement && !allowed.has(Number(branchManagement[1]))) return deny();
+    if (branchManagement?.[2] === 'payback') {
+      if (req.method !== 'POST') return respond(405, { error: 'Метод не поддерживается.' });
+      const input = JSON.parse(await readBytes(req, 8000));
+      return respond(200, calculatePayback(input, input?.source === 'history' ? networkData(allowed, account) : null,
+        Number(branchManagement[1]), searchParams.get('resource'), searchParams.get('month')));
+    }
     if (req.method === 'GET' && pathname === '/api/dictionaries') return respond(200, getDictionaries(db));
     if (req.method === 'GET' && pathname === '/api/work') return respond(200, workList(db, allowed));
     if (req.method === 'GET' && pathname === '/api/work/recipients') {

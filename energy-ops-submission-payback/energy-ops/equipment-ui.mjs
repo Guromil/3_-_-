@@ -70,7 +70,8 @@ export function setupEquipment({ request, getNetwork, fill, canEdit }) {
     status.dataset.status = item.retired ? 'retired' : 'active';
     assets.append(el('h2', 'Карточка прибора'), status, summary);
     const commands = el('div', null, 'actions');
-    commands.append(link('Карточка отделения', '#branch-view/' + item.branch));
+    commands.append(link('Карточка отделения', '#branch-view/' + item.branch),
+      link('Оценить окупаемость', '#analytics-view/' + item.branch + '?tool=payback'));
     if (canEdit() && !item.retired) commands.append(link('Запланировать работу', '#operations-view?equipment=' + item.id, 'primary-link'),
       action('Редактировать прибор', () => openForm('edit', item)), action('Заменить прибор', () => openForm('replace', item)));
     assets.append(commands);

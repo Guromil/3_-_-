@@ -18,6 +18,7 @@
 | `GET /api/branches/{id}/context` | Посещаемость и градусо-сутки по месяцам |
 | `GET /api/branches/{id}/forecast?resource=heat&month=2026-10-01&hdd=350&reduction=10` | Базовый и сценарный прогноз |
 | `GET /api/branches/{id}/effect?before=2024-12-01&after=2025-12-01&months=3` | Сравнение тепла до и после работ по погодозависимому ориентиру |
+| `POST /api/branches/{id}/payback?resource=heat&month=2026-10-01` | Сценарный расчёт окупаемости по годовой сумме или истории начислений |
 | `GET /api/work` | Календарь и журнал работ |
 | `GET /api/equipment` | Действующие и заменённые приборы в доступных отделениях |
 | `GET /api/equipment/{id}` | Карточка прибора, работы, история отметок и связанные карточки замены |

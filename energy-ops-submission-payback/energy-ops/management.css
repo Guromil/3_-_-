@@ -14,6 +14,19 @@
 .anomaly-metrics dd { margin: .35rem 0 0; font-size: 1.25rem; font-weight: 680; }
 .anomaly-action { background: #fff3e8; padding: .85rem; border-radius: .45rem; margin: .85rem 0; }
 .peer-details summary, #benchmark-tools summary, #analytics-view > details summary { cursor: pointer; font-weight: 650; }
+#payback-scope { margin: .45rem 0 0; color: var(--muted); }
+.payback-layout { margin-top: 1rem; }
+.payback-fields { display: grid; gap: .65rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
+.payback-fields legend { font-weight: 650; padding: 0 .3rem; }
+.payback-layout input, .payback-layout select, .payback-layout button { min-height: 2.75rem; }
+.payback-result { min-width: 0; padding: 1rem; border: 1px solid var(--line); border-radius: .65rem; }
+.payback-result h2 { margin: 0; }
+.payback-result [data-payback] { font-weight: 650; color: #873c16; }
+.payback-result [data-payback=recovered] { color: #14574e; }
+.payback-result .anomaly-metrics dd { overflow-wrap: anywhere; }
+.payback-result .table-scroll { margin: .7rem 0; }
+.payback-result details + details { margin-top: .7rem; }
+.payback-error { color: #902e28; }
 .calendar-grid { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: .3rem; margin: .75rem 0; text-align: center; }
 .calendar-grid > span { color: var(--muted); font-size: .8rem; }
 .calendar-day { background: #edf4f9; color: #24475f; border-color: #dce7ee; padding: .25rem; position: relative; }
