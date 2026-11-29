@@ -9,10 +9,12 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"energyops/internal/access"
 	"energyops/internal/analysis"
+	"energyops/internal/floorplan"
 	"energyops/internal/inventory"
 	"energyops/internal/metering"
 	"energyops/internal/operations"
@@ -27,6 +29,8 @@ type Server struct {
 	Access       *access.Service
 	SecureCookie bool
 	PublicOrigin string
+	Demo         bool
+	LocalSetup   bool
 }
 
 func (s Server) Handler() http.Handler {
@@ -34,16 +38,56 @@ func (s Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /api/v1/session", s.session)
 	mux.HandleFunc("POST /api/v1/session", s.login)
+	mux.HandleFunc("POST /api/v1/register", s.register)
 	mux.HandleFunc("DELETE /api/v1/session", s.logout)
+	mux.HandleFunc("GET /api/v1/me", s.protected(s.profile))
+	mux.HandleFunc("PUT /api/v1/me", s.protected(s.profile))
+	mux.HandleFunc("PUT /api/v1/preferences", s.protected(s.preferences))
+	mux.HandleFunc("POST /api/v1/password", s.protected(s.password))
+	mux.HandleFunc("POST /api/v1/accounts", s.protected(s.addAccount))
 	mux.HandleFunc("GET /api/v1/branches", s.protected(s.branches))
 	mux.HandleFunc("POST /api/v1/branches", s.protected(s.createBranch))
+	mux.HandleFunc("GET /api/v1/regions", s.protected(s.regions))
+	mux.HandleFunc("POST /api/v1/regions", s.protected(s.regions))
+	mux.HandleFunc("GET /api/v1/branches/{id}/profile", s.protected(s.branchProfile))
+	mux.HandleFunc("PUT /api/v1/branches/{id}/profile", s.protected(s.branchProfile))
+	mux.HandleFunc("GET /api/v1/branches/{id}/plan", s.protected(s.loadPlan))
+	mux.HandleFunc("GET /api/v1/branches/{id}/documents", s.protected(s.documents))
+	mux.HandleFunc("GET /api/v1/branches/{id}/report", s.protected(s.branchReport))
+	mux.HandleFunc("GET /api/v1/branches/{id}/comparison", s.protected(s.comparePeriod))
+	mux.HandleFunc("POST /api/v1/branches/{id}/documents", s.protected(s.documents))
+	mux.HandleFunc("PUT /api/v1/branches/{id}/documents/{document}", s.protected(s.documents))
+	mux.HandleFunc("GET /api/v1/branches/{id}/documents/{document}/file", s.protected(s.downloadDocument))
+	mux.HandleFunc("GET /api/v1/branches/{id}/reconciliations", s.protected(s.reconciliation))
+	mux.HandleFunc("POST /api/v1/branches/{id}/reconciliations", s.protected(s.reconciliation))
+	mux.HandleFunc("POST /api/v1/ocr/meter", s.protected(s.recognize))
+	mux.HandleFunc("POST /api/v1/ocr/receipt", s.protected(s.recognize))
+	mux.HandleFunc("PUT /api/v1/branches/{id}/plan", s.protected(s.savePlan))
 	mux.HandleFunc("GET /api/v1/meters", s.protected(s.meters))
+	mux.HandleFunc("POST /api/v1/branches/{id}/meters", s.protected(s.addResourceMeter))
 	mux.HandleFunc("GET /api/v1/readings", s.protected(s.readings))
+	mux.HandleFunc("GET /api/v1/my-readings", s.protected(s.readings))
 	mux.HandleFunc("POST /api/v1/readings", s.protected(s.saveReading))
+	mux.HandleFunc("GET /api/v1/consumption", s.protected(s.consumption))
+	mux.HandleFunc("POST /api/v1/import", s.protected(s.importReadings))
+	mux.HandleFunc("GET /api/v1/export", s.protected(s.exportReadings))
+	mux.HandleFunc("GET /api/v1/branches/{id}/tariffs", s.protected(s.tariffs))
+	mux.HandleFunc("GET /api/v1/catalog", s.protected(s.getCatalog))
+	mux.HandleFunc("POST /api/v1/catalog", s.protected(s.addCatalog))
+	mux.HandleFunc("POST /api/v1/custom-fields", s.protected(s.addCatalog))
+	mux.HandleFunc("GET /api/v1/branches/{id}/custom", s.protected(s.customValues))
+	mux.HandleFunc("PUT /api/v1/branches/{id}/custom", s.protected(s.customValues))
+	mux.HandleFunc("POST /api/v1/branches/{id}/tariffs", s.protected(s.tariffs))
 	mux.HandleFunc("GET /api/v1/summary", s.protected(s.summary))
+	mux.HandleFunc("GET /api/v1/branches/{id}/context", s.protected(s.analysisContext))
+	mux.HandleFunc("PUT /api/v1/branches/{id}/context", s.protected(s.analysisContext))
+	mux.HandleFunc("GET /api/v1/branches/{id}/analytics/{tool}", s.protected(s.analysisTools))
+	mux.HandleFunc("POST /api/v1/branches/{id}/analytics/{tool}", s.protected(s.analysisTools))
 	mux.HandleFunc("GET /api/v1/work-orders", s.protected(s.work))
 	mux.HandleFunc("POST /api/v1/work-orders", s.protected(s.addWork))
+	mux.HandleFunc("POST /api/v1/work-orders/manual", s.protected(s.manualWork))
 	mux.HandleFunc("POST /api/v1/work-orders/{id}/complete", s.protected(s.completeWork))
+	mux.HandleFunc("POST /api/v1/work-orders/{id}/reopen", s.protected(s.completeWork))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -85,13 +129,56 @@ func (s Server) setSession(w http.ResponseWriter, value string, age int) {
 func (s Server) session(w http.ResponseWriter, r *http.Request) {
 	account, err := s.Access.Account(r.Context(), token(r))
 	if errors.Is(err, pgx.ErrNoRows) {
-		send(w, http.StatusOK, map[string]any{"account": nil})
+		mode, err := s.registrationMode(r)
+		if !failure(w, r, err) {
+			send(w, http.StatusOK, map[string]any{"account": nil, "demo": s.Demo, "registration": mode})
+		}
 		return
 	}
 	if failure(w, r, err) {
 		return
 	}
-	send(w, http.StatusOK, map[string]any{"account": account})
+	send(w, http.StatusOK, map[string]any{"account": account, "demo": s.Demo})
+}
+
+func (s Server) registrationMode(r *http.Request) (string, error) {
+	if s.Demo {
+		return "demo", nil
+	}
+	if !s.LocalSetup {
+		return "", nil
+	}
+	empty, err := s.Access.SetupNeeded(r.Context())
+	if empty {
+		return "setup", err
+	}
+	return "", err
+}
+
+func (s Server) register(w http.ResponseWriter, r *http.Request) {
+	mode, err := s.registrationMode(r)
+	if failure(w, r, err) || !allowed(w, mode != "") {
+		return
+	}
+	var input access.NewAccount
+	if !decode(w, r, &input) {
+		return
+	}
+	if mode == "setup" {
+		err = s.Access.FirstAdmin(r.Context(), input)
+	} else {
+		err = s.Access.DemoRegistration(r.Context(), input)
+	}
+	if err != nil {
+		profileResult(w, r, err)
+		return
+	}
+	session, err := s.Access.Start(r.Context(), input.Login, input.Password)
+	if failure(w, r, err) {
+		return
+	}
+	s.setSession(w, session, int(access.Lifetime.Seconds()))
+	send(w, 201, map[string]bool{"signedIn": true})
 }
 
 func (s Server) login(w http.ResponseWriter, r *http.Request) {
@@ -177,6 +264,30 @@ func (s Server) meters(w http.ResponseWriter, r *http.Request, a access.Account)
 	}
 }
 
+func (s Server) addResourceMeter(w http.ResponseWriter, r *http.Request, a access.Account) {
+	if !allowed(w, operations.CanManage(a)) {
+		return
+	}
+	id, ok := planBranchID(w, r)
+	if !ok {
+		return
+	}
+	var input struct {
+		Resource string `json:"resource"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	err := inventory.AddResourceMeter(r.Context(), s.DB, a, id, input.Resource)
+	if errors.Is(err, inventory.ErrMeterResource) {
+		problem(w, 400, "meter-resource", err.Error())
+		return
+	}
+	if !failure(w, r, err) {
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
 func (s Server) readings(w http.ResponseWriter, r *http.Request, a access.Account) {
 	var branch int64
 	if value := r.URL.Query().Get("branch"); value != "" {
@@ -187,7 +298,7 @@ func (s Server) readings(w http.ResponseWriter, r *http.Request, a access.Accoun
 		}
 		branch = id
 	}
-	result, err := metering.List(r.Context(), s.DB, a, branch)
+	result, err := metering.List(r.Context(), s.DB, a, branch, r.URL.Path == "/api/v1/my-readings")
 	if !failure(w, r, err) {
 		send(w, http.StatusOK, result)
 	}
@@ -234,14 +345,22 @@ func (s Server) summary(w http.ResponseWriter, r *http.Request, a access.Account
 		problem(w, http.StatusNotFound, "not-found", "Регион недоступен.")
 		return
 	}
-	result, err := analysis.Build(r.Context(), s.DB, a, month, resource, region)
+	result, err := analysis.BuildWithScope(r.Context(), s.DB, a, month, resource, region, q.Get("scope") == "network")
 	if !failure(w, r, err) {
 		send(w, http.StatusOK, result)
 	}
 }
 
 func (s Server) work(w http.ResponseWriter, r *http.Request, a access.Account) {
-	result, err := operations.List(r.Context(), s.DB, a)
+	month := r.URL.Query().Get("month")
+	if month != "" {
+		if _, err := time.Parse("2006-01", month); err != nil {
+			problem(w, 400, "invalid-month", "Выберите месяц календаря.")
+			return
+		}
+		month += "-01"
+	}
+	result, err := operations.List(r.Context(), s.DB, a, month)
 	if !failure(w, r, err) {
 		send(w, http.StatusOK, result)
 	}
@@ -281,7 +400,7 @@ func (s Server) completeWork(w http.ResponseWriter, r *http.Request, a access.Ac
 		problem(w, http.StatusBadRequest, "work-id", "Проверьте номер работы.")
 		return
 	}
-	updated, err := operations.Complete(r.Context(), s.DB, a, id)
+	updated, err := operations.Complete(r.Context(), s.DB, a, id, strings.HasSuffix(r.URL.Path, "/complete"))
 	if failure(w, r, err) {
 		return
 	}
@@ -292,10 +411,73 @@ func (s Server) completeWork(w http.ResponseWriter, r *http.Request, a access.Ac
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s Server) manualWork(w http.ResponseWriter, r *http.Request, a access.Account) {
+	if !allowed(w, operations.CanManage(a)) {
+		return
+	}
+	var input operations.ManualWork
+	if !decode(w, r, &input) {
+		return
+	}
+	id, err := operations.CreateManual(r.Context(), s.DB, a, input)
+	if errors.Is(err, operations.ErrWork) {
+		problem(w, 400, "invalid-work", err.Error())
+		return
+	}
+	if !failure(w, r, err) {
+		send(w, 201, map[string]int64{"id": id})
+	}
+}
+
 func send(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
+}
+
+func (s Server) loadPlan(w http.ResponseWriter, r *http.Request, a access.Account) {
+	id, ok := planBranchID(w, r)
+	if !ok {
+		return
+	}
+	result, err := floorplan.Load(r.Context(), s.DB, a, id)
+	if !failure(w, r, err) {
+		send(w, http.StatusOK, result)
+	}
+}
+
+func (s Server) savePlan(w http.ResponseWriter, r *http.Request, a access.Account) {
+	if !allowed(w, operations.CanManage(a)) {
+		return
+	}
+	id, ok := planBranchID(w, r)
+	if !ok {
+		return
+	}
+	var input floorplan.Plan
+	if !decodeLimited(w, r, &input, floorplan.MaxBody) {
+		return
+	}
+	result, err := floorplan.Save(r.Context(), s.DB, a, id, input)
+	switch {
+	case errors.Is(err, floorplan.ErrInvalid):
+		problem(w, http.StatusBadRequest, "invalid-plan", err.Error())
+	case errors.Is(err, floorplan.ErrConflict):
+		problem(w, http.StatusConflict, "plan-conflict", err.Error())
+	case failure(w, r, err):
+		return
+	default:
+		send(w, http.StatusOK, result)
+	}
+}
+
+func planBranchID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		problem(w, http.StatusBadRequest, "invalid-branch", "Проверьте номер отделения.")
+		return 0, false
+	}
+	return id, true
 }
 
 func problem(w http.ResponseWriter, status int, code, message string) {
@@ -323,16 +505,28 @@ func failure(w http.ResponseWriter, r *http.Request, err error) bool {
 }
 
 func decode(w http.ResponseWriter, r *http.Request, value any) bool {
+	return decodeLimited(w, r, value, 8*1024)
+}
+
+func decodeLimited(w http.ResponseWriter, r *http.Request, value any, limit int64) bool {
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "application/json" {
 		problem(w, http.StatusUnsupportedMediaType, "json-required", "Отправьте данные в формате JSON.")
 		return false
 	}
-	parser := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8*1024))
+	parser := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	parser.DisallowUnknownFields()
-	if parser.Decode(value) != nil || parser.Decode(new(any)) != io.EOF {
-		problem(w, http.StatusBadRequest, "invalid-json", "Проверьте формат запроса.")
-		return false
+	err = parser.Decode(value)
+	if err == nil {
+		if err = parser.Decode(new(any)); err == io.EOF {
+			return true
+		}
 	}
-	return true
+	var oversized *http.MaxBytesError
+	if errors.As(err, &oversized) {
+		problem(w, http.StatusRequestEntityTooLarge, "body-too-large", "Файл или запрос превышает допустимый размер.")
+	} else {
+		problem(w, http.StatusBadRequest, "invalid-json", "Проверьте формат запроса.")
+	}
+	return false
 }

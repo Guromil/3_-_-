@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -29,8 +31,12 @@ func run(ctx context.Context) error {
 	dbURL := os.Getenv("DATABASE_URL")
 	origin := os.Getenv("PUBLIC_ORIGIN")
 	password := os.Getenv("DEMO_PASSWORD")
-	if dbURL == "" || origin == "" || len(password) < 12 || len(password) > 72 {
-		return errors.New("set DATABASE_URL, PUBLIC_ORIGIN and DEMO_PASSWORD (12–72 bytes)")
+	demo := os.Getenv("ENERGY_MODE") != "work"
+	if dbURL == "" || origin == "" {
+		return errors.New("set DATABASE_URL and PUBLIC_ORIGIN")
+	}
+	if demo && (len(password) < 12 || len(password) > 72) {
+		return errors.New("set DEMO_PASSWORD (12–72 bytes)")
 	}
 	pool, err := pgxpool.New(ctx, dbURL)
 	if err != nil {
@@ -42,9 +48,6 @@ func run(ctx context.Context) error {
 	if err := database.Migrate(startup, pool); err != nil {
 		return err
 	}
-	if err := database.SeedDemo(startup, pool, password); err != nil {
-		return err
-	}
 	accounts, err := access.New(pool)
 	if err != nil {
 		return err
@@ -53,7 +56,31 @@ func run(ctx context.Context) error {
 	if host == "" {
 		host = "127.0.0.1:8090"
 	}
-	api := httpapi.Server{DB: pool, Access: accounts, SecureCookie: os.Getenv("SECURE_COOKIE") == "1", PublicOrigin: origin}
+	hostName, _, _ := net.SplitHostPort(host)
+	website, parseErr := url.Parse(origin)
+	local := parseErr == nil && net.ParseIP(hostName).IsLoopback() &&
+		(website.Hostname() == "localhost" || net.ParseIP(website.Hostname()).IsLoopback())
+	if demo {
+		if err := database.SeedDemo(startup, pool, password); err != nil {
+			return err
+		}
+	} else {
+		empty, err := accounts.SetupNeeded(startup)
+		if err != nil {
+			return err
+		}
+		if empty {
+			if admin := os.Getenv("ENERGY_ADMIN_PASSWORD"); admin != "" {
+				if err := accounts.FirstAdmin(startup, access.NewAccount{Login: "admin", Name: "Администратор", Password: admin}); err != nil {
+					return err
+				}
+			} else if !local {
+				return errors.New("set ENERGY_ADMIN_PASSWORD for the first administrator")
+			}
+		}
+	}
+	api := httpapi.Server{DB: pool, Access: accounts, SecureCookie: os.Getenv("SECURE_COOKIE") == "1",
+		PublicOrigin: origin, Demo: demo, LocalSetup: !demo && local}
 	server := &http.Server{Addr: host, Handler: api.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 12 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second}
 	go func() {
 		<-ctx.Done()

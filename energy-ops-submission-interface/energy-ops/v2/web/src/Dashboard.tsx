@@ -3,6 +3,7 @@ import { ArrowDown, ArrowRight, ArrowUpRight, CalendarDays, ClipboardCheck, Tria
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { post, request, type Account, type Alert, type Branch, type Summary } from './api';
+import { useCatalog } from './Settings';
 
 export const resources = [
   ['heat', 'Тепло'], ['electric', 'Электроэнергия'], ['water', 'Вода'], ['gas', 'Газ'],
@@ -61,7 +62,7 @@ function AlertDetail({ alert, data, account }: { alert: Alert; data: Summary; ac
     </dl>
     <p>{check}</p>
     <p className="muted">Сценарий экономии при устранении 35% превышения — <strong>{rubles(alert.savingsKopecks, 2)}</strong>.</p>
-    {added ? <Link to="/works" className="text-link">Проверка в журнале работ <ArrowRight size={16} /></Link>
+    {added ? <Link to="/works?all=1" className="text-link">Проверка в журнале работ <ArrowRight size={16} /></Link>
       : canManage(account) && <form className="inline-form" onSubmit={schedule}>
         <label>Срок проверки<input type="date" name="due" required /></label>
         <button className="primary" disabled={create.isPending}>Запланировать проверку</button>
@@ -70,11 +71,13 @@ function AlertDetail({ alert, data, account }: { alert: Alert; data: Summary; ac
   </div>;
 }
 
-export function Dashboard({ account }: { account: Account }) {
+export function Dashboard({ account,showAlerts=true,showWork=true }: { account: Account;showAlerts?:boolean;showWork?:boolean }) {
   const [params, setParams] = useSearchParams();
   const month = params.get('month') ?? '2026-10';
   const resource = params.get('resource') ?? 'heat';
   const region = params.get('region') ?? '';
+  const catalog=useCatalog();
+  const available=catalog.data?.entries.filter((entry)=>entry.kind==='resource').map((entry)=>[entry.code,entry.label])??resources;
   const branches = useQuery({ queryKey: ['branches'], queryFn: () => request<Branch[]>('/branches') });
   const regionOptions = [...new Map(branches.data?.map((branch) => [branch.regionId, branch.region]) ?? [])];
   const summary = useQuery({
@@ -102,7 +105,7 @@ export function Dashboard({ account }: { account: Account }) {
         {regionOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
       </select></label>}
       <label>Ресурс<select value={resource} onChange={(e) => update('resource', e.target.value)}>
-        {resources.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+        {available.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
       </select></label>
     </div>
     {summary.isPending && <div className="notice" role="status">Загружаем сводку…</div>}
@@ -115,9 +118,12 @@ export function Dashboard({ account }: { account: Account }) {
           <small>{data.branches} ОПС в выбранной области</small></div>
         <div><span>Отклонения</span><strong className={data.alerts.length ? 'warning-text' : ''}>{data.alerts.length}</strong>
           <small>Месяц · {monthText(data.month)}</small></div>
-        <div><span>Открытые работы</span><strong>{data.openWork}</strong><Link to="/works">Перейти к работам <ArrowRight size={14} /></Link></div>
+        <div><span>Открытые работы</span><strong>{data.openWork}</strong>
+          {showWork&&<Link to="/works?all=1">
+            {data.overdueWork||data.upcomingWork?`Просрочено: ${data.overdueWork} · на неделе: ${data.upcomingWork}`:'Перейти к работам'}
+            <ArrowRight size={14} /></Link>}</div>
       </section>
-      <section className="panel alerts" aria-labelledby="alerts-title">
+      {showAlerts&&<section className="panel alerts" aria-labelledby="alerts-title">
         <div className="panel-heading"><div><h2 id="alerts-title"><TriangleAlert size={20} aria-hidden="true" /> Приоритетные отклонения</h2>
           <p>Сигналы по сопоставимым отделениям с полными измерениями</p></div></div>
         {data.alerts.length === 0 ? <p className="empty">{data.rated
@@ -130,7 +136,7 @@ export function Dashboard({ account }: { account: Account }) {
               <ArrowDown size={17} aria-hidden="true" /></summary>
             <AlertDetail alert={alert} data={data} account={account} />
           </details>)}
-      </section>
+      </section>}
       <div className="overview-grid">
         <Trend data={data} />
         <section className="panel brief" aria-labelledby="brief-title">

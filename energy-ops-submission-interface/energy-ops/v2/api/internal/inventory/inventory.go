@@ -44,6 +44,7 @@ type Meter struct {
 var (
 	ErrInvalidBranch = errors.New("Проверьте код, регион, реквизиты, площадь и этажность отделения.")
 	ErrDuplicateCode = errors.New("Отделение с таким кодом уже существует.")
+	ErrMeterResource = errors.New("Выберите ресурс из справочника.")
 	branchCode       = regexp.MustCompile(`^[A-Z0-9][A-Z0-9-]{2,31}$`)
 	branchArea       = regexp.MustCompile(`^[0-9]{1,10}(\.[0-9]{1,2})?$`)
 )
@@ -140,4 +141,31 @@ func Meters(ctx context.Context, db *pgxpool.Pool, a access.Account) ([]Meter, e
 		err := row.Scan(&m.ID, &m.BranchID, &m.Branch, &m.Resource, &m.Label, &m.Unit, &m.LastDay, &m.LastValue)
 		return m, err
 	})
+}
+
+func AddResourceMeter(ctx context.Context, db *pgxpool.Pool, a access.Account, branch int64, resource string) error {
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var id int64
+	err = tx.QueryRow(ctx, `SELECT b.id FROM branches b WHERE `+Scope+` AND b.id=$3 FOR UPDATE`, a.RegionID, a.BranchID, branch).Scan(&id)
+	if err != nil {
+		return err
+	}
+	var label string
+	err = tx.QueryRow(ctx, `SELECT name FROM resources WHERE code=$1`, resource).Scan(&label)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrMeterResource
+	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO meters(branch_id,resource_code,label)
+		SELECT $1,$2,$3 WHERE NOT EXISTS (SELECT 1 FROM meters WHERE branch_id=$1 AND resource_code=$2)`, id, resource, label)
+	if err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }

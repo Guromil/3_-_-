@@ -73,6 +73,7 @@ export function drawPlan(plan, target, editing) {
     const map = node('div', null, 'building-plan');
     const ratio = floor.width / floor.length;
     map.style.aspectRatio = String(ratio);
+    map.style.setProperty('--floor-ratio', String(ratio));
     if (editing) {
       map.style.width = 'min(' + editing.zoom + '%, ' + (ratio * editing.zoom * 0.49) + 'vh)';
       map.style.minWidth = '0';
@@ -567,7 +568,8 @@ export async function readFloorImage(file) {
   }
 }
 
-export function createPlanEditor(target, { canvas, floorCount, setSize, onFloorCount }) {
+export function createPlanEditor(target, { canvas, floorCount, setSize, onFloorCount, matchingTemplates = false }) {
+  const lifecycle = new AbortController();
   let plan = [];
   let floorIndex = 0;
   let selected = 0;
@@ -1190,7 +1192,9 @@ export function createPlanEditor(target, { canvas, floorCount, setSize, onFloorC
     render();
   });
   if (!setSize) {
-    for (const id of Object.keys(templates)) mode.querySelector('option[value="' + id + '"]').remove();
+    for (const [id, template] of Object.entries(templates)) {
+      if (!matchingTemplates || template.floors.length !== floorCount()) mode.querySelector('option[value="' + id + '"]').remove();
+    }
   }
   document.addEventListener('keydown', event => {
     if (!canvas.getClientRects().length || document.querySelector('dialog[open]')) return;
@@ -1205,9 +1209,14 @@ export function createPlanEditor(target, { canvas, floorCount, setSize, onFloorC
       event.preventDefault();
       traverse(key === 'z' && !event.shiftKey);
     }
-  });
+  }, { signal: lifecycle.signal });
   render();
   return {
+    destroy() {
+      lifecycle.abort();
+      target.replaceChildren();
+      canvas.replaceChildren();
+    },
     resize() {
       const count = floorCount();
       if (!plan.length || !Number.isSafeInteger(count) || count < 1 || count > 24) return;

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -14,9 +15,16 @@ import (
 
 	"energyops/internal/access"
 	"energyops/internal/analysis"
+	"energyops/internal/catalog"
 	"energyops/internal/database"
+	"energyops/internal/documents"
+	"energyops/internal/exchange"
+	"energyops/internal/floorplan"
 	"energyops/internal/httpapi"
 	"energyops/internal/inventory"
+	"energyops/internal/metering"
+	"energyops/internal/operations"
+	"energyops/internal/reconciliation"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -69,7 +77,9 @@ func TestDispatcherWorkflow(t *testing.T) {
 	call := func(client *http.Client, method, path string, body any, want int, output any) {
 		t.Helper()
 		var raw []byte
-		if body != nil {
+		if text, ok := body.(string); ok {
+			raw = []byte(text)
+		} else if body != nil {
 			raw, err = json.Marshal(body)
 			if err != nil {
 				t.Fatal(err)
@@ -135,6 +145,27 @@ func TestDispatcherWorkflow(t *testing.T) {
 	if len(branches) != 1 || branches[0].ID != alert.BranchID {
 		t.Fatalf("employee scope returned unexpected branches: %+v", branches)
 	}
+	planPath := fmt.Sprintf("/branches/%d/plan", alert.BranchID)
+	var current floorplan.Plan
+	call(employee, "GET", planPath, nil, 200, &current)
+	if current.Revision != 1 || len(current.Floors) != 1 || len(current.Floors[0].Rooms) == 0 {
+		t.Fatalf("expected an editable demo plan: %+v", current)
+	}
+	call(employee, "PUT", planPath, current, 403, nil)
+	call(employee, "GET", fmt.Sprintf("/branches/%d/plan", alert.BranchID+1), nil, 404, nil)
+	current.Floors[0].Rooms[0].Name = "Новый тамбур"
+	var saved floorplan.Plan
+	call(operator, "PUT", planPath, current, 200, &saved)
+	if saved.Revision != current.Revision+1 {
+		t.Fatalf("expected plan revision %d, got %d", current.Revision+1, saved.Revision)
+	}
+	call(operator, "PUT", planPath, current, 409, nil)
+	call(employee, "GET", planPath, nil, 200, &saved)
+	if saved.Floors[0].Rooms[0].Name != "Новый тамбур" {
+		t.Fatalf("the plan edit did not persist: %+v", saved)
+	}
+	saved.Floors[0].Width = 0
+	call(operator, "PUT", planPath, saved, 400, nil)
 	input := inventory.BranchInput{
 		RegionID: branches[0].RegionID, Code: "OPS-TEST", Name: "Тестовое ОПС",
 		Type: "Городское", Address: "Учебная улица", Area: "123.45", Floors: 2,
@@ -159,6 +190,144 @@ func TestDispatcherWorkflow(t *testing.T) {
 	if !attached {
 		t.Fatal("the selected water meter was not created with the branch")
 	}
+	base := fmt.Sprintf("/branches/%d", alert.BranchID)
+	var heatID int64
+	for _, meter := range meters {
+		if meter.BranchID == alert.BranchID && meter.Resource == "heat" {
+			heatID = meter.ID
+		}
+	}
+	var bill reconciliation.Result
+	invoice := reconciliation.Invoice{MeterID: heatID, Supplier: "Поставщик", Reference: "Т-101", From: "2026-10-01", To: "2026-11-01", Amount: "24297", Volume: "9.1"}
+	call(operator, "POST", base+"/reconciliations", map[string]any{"invoice": invoice, "commit": false}, 200, &bill)
+	if bill.Status != "mismatch" || len(bill.Checks) != 2 || bill.Checks[1].Recorded != "23212.98" || bill.Checks[1].Difference != "1084.02" {
+		t.Fatalf("unexpected reconciliation: %+v", bill)
+	}
+	call(operator, "POST", base+"/reconciliations", map[string]any{"invoice": invoice, "commit": true, "fingerprint": "stale"}, 409, nil)
+	call(operator, "POST", base+"/reconciliations", map[string]any{"invoice": invoice, "commit": true, "fingerprint": bill.Fingerprint}, 200, &bill)
+	var history []reconciliation.Result
+	call(employee, "GET", base+"/reconciliations", nil, 200, &history)
+	if len(history) != 1 || history[0].ID != bill.ID || bill.ID == 0 {
+		t.Fatalf("reconciliation not persisted: %+v", history)
+	}
+
+	var report struct {
+		Intervals []metering.Consumption
+		Alerts    []analysis.Alert
+	}
+	call(operator, "GET", base+"/report?from=2026-10-01&to=2026-10-31", nil, 200, &report)
+	if len(report.Intervals) == 0 || len(report.Alerts) != 1 || report.Alerts[0].ExcessKopecks == nil || *report.Alerts[0].ExcessKopecks != 824857 {
+		t.Fatalf("unexpected charge report: %+v", report)
+	}
+	var compared analysis.PeriodComparison
+	call(operator, "GET", base+"/comparison?resource=heat&from=2026-10-01&to=2026-10-31", nil, 200, &compared)
+	if compared.Days != 31 || compared.Cost == nil || *compared.Cost != "23212.98" || compared.PerVisitor == nil {
+		t.Fatalf("unexpected comparison: %+v", compared)
+	}
+	call(operator, "GET", base+"/comparison?resource=heat&from=2026-10-05&to=2026-10-31", nil, 200, &compared)
+	if compared.Days != 0 || compared.Total != nil || compared.Cost != nil {
+		t.Fatalf("partial interval was included: %+v", compared)
+	}
+	var branchIntervals []metering.Consumption
+	consumptionURL := fmt.Sprintf("/consumption?branch=%d&resource=heat&whole=1", alert.BranchID)
+	call(operator, "GET", consumptionURL+"&from=2026-10-01&to=2026-10-31", nil, 200, &branchIntervals)
+	if len(branchIntervals) != 1 || branchIntervals[0].Start == "" || branchIntervals[0].End == "" || branchIntervals[0].To != "2026-11-01" {
+		t.Fatalf("incorrect branch readings: %+v", branchIntervals)
+	}
+	call(operator, "GET", consumptionURL+"&from=2026-10-05&to=2026-10-31", nil, 200, &branchIntervals)
+	if len(branchIntervals) != 0 {
+		t.Fatalf("partial branch interval was included: %+v", branchIntervals)
+	}
+	call(employee, "GET", "/branches/2/comparison?resource=heat&from=2026-10-01&to=2026-10-31", nil, 404, nil)
+	call(employee, "POST", base+"/meters", map[string]string{"resource": "gas"}, 403, nil)
+	call(operator, "POST", base+"/meters", map[string]string{"resource": "invalid"}, 400, nil)
+	call(operator, "POST", base+"/meters", map[string]string{"resource": "gas"}, 204, nil)
+	call(operator, "POST", base+"/meters", map[string]string{"resource": "gas"}, 204, nil)
+	var afterAdding []inventory.Meter
+	call(employee, "GET", "/meters", nil, 200, &afterAdding)
+	count := 0
+	for _, meter := range afterAdding {
+		if meter.Resource == "gas" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("expected one gas meter after retry, found %d", count)
+	}
+	var prediction analysis.Forecast
+	call(operator, "GET", base+"/analytics/forecast?month=2026-10&resource=heat&hdd=350&reduction=10", nil, 200, &prediction)
+	if prediction.Baseline <= 0 || prediction.Scenario >= prediction.Baseline {
+		t.Fatalf("unexpected forecast: %+v", prediction)
+	}
+
+	doc := documents.Input{Item: documents.Item{Title: "Акт", Category: "Поверка", Day: "2026-11-01", Filename: "act.txt"}, File: "dGVzdA=="}
+	var createdDoc struct{ ID int64 }
+	call(operator, "POST", base+"/documents", doc, 200, &createdDoc)
+	filePath := fmt.Sprintf("%s/documents/%d/file", base, createdDoc.ID)
+	response, err := employee.Get(server.URL + "/api/v1" + filePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, readErr := io.ReadAll(response.Body)
+	response.Body.Close()
+	if readErr != nil || response.StatusCode != 200 || string(file) != "test" {
+		t.Fatalf("document download: %d %q %v", response.StatusCode, file, readErr)
+	}
+
+	call(operator, "POST", "/work-orders/manual", operations.ManualWork{BranchID: alert.BranchID, Kind: "repair", Title: "Проверить дверь", Due: "2026-12-14", Assignee: "Инженер"}, 201, nil)
+	var calendar []operations.Work
+	call(operator, "GET", "/work-orders?month=2026-12", nil, 200, &calendar)
+	if len(calendar) != 2 || calendar[1].Kind != "repair" || calendar[1].Assignee != "Инженер" {
+		t.Fatalf("unexpected work calendar %+v", calendar)
+	}
+	call(operator, "POST", fmt.Sprintf("/work-orders/%d/complete", calendar[1].ID), nil, 204, nil)
+	call(operator, "POST", fmt.Sprintf("/work-orders/%d/reopen", calendar[1].ID), nil, 204, nil)
+
+	adminAccount := login("admin")
+	call(operator, "POST", "/custom-fields", catalog.Field{Kind: "boolean", Label: "Есть тамбур"}, 403, nil)
+	call(adminAccount, "POST", "/custom-fields", catalog.Field{Kind: "boolean", Label: "Есть тамбур"}, 204, nil)
+	var dictionaries catalog.Catalog
+	call(employee, "GET", "/catalog", nil, 200, &dictionaries)
+	if len(dictionaries.Fields) != 1 {
+		t.Fatalf("custom field missing: %+v", dictionaries)
+	}
+	fieldID := dictionaries.Fields[0].ID
+	call(operator, "PUT", base+"/custom", map[int64]bool{fieldID: true}, 204, nil)
+	var values map[int64]bool
+	call(employee, "GET", base+"/custom", nil, 200, &values)
+	if !values[fieldID] {
+		t.Fatal("custom value not persisted")
+	}
+	call(employee, "PUT", "/me", access.Profile{FullName: "Сотрудник ОПС", Email: "test@example.test"}, 204, nil)
+	call(employee, "PUT", "/preferences", access.Preferences{Font: "system", Size: "large", Theme: "dark", Work: true}, 204, nil)
+	var details access.Details
+	call(employee, "GET", "/me", nil, 200, &details)
+	if details.Profile.Email != "test@example.test" || details.Preferences.Theme != "dark" {
+		t.Fatalf("profile not persisted: %+v", details)
+	}
+
+	var book bytes.Buffer
+	if err := exchange.Write(&book, "xlsx", [][]any{{"meter", "day", "value"}, {heatID, "2028-01-01", "99999.125"}}); err != nil {
+		t.Fatal(err)
+	}
+	response, err = operator.Post(server.URL+"/api/v1/import?filename=test.xlsx", "application/octet-stream", &book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workbook metering.ImportResult
+	readErr = json.NewDecoder(response.Body).Decode(&workbook)
+	response.Body.Close()
+	if readErr != nil || response.StatusCode != 200 || len(workbook.Results) != 1 || workbook.Results[0].Status != "new" {
+		t.Fatalf("XLSX preview: %+v status=%d err=%v", workbook, response.StatusCode, readErr)
+	}
+	batch := fmt.Sprintf("meter;day;value\n%d;2028-01-01;99999,125\n%d;2028-01-02;bad\n", heatID, heatID)
+	var imported metering.ImportResult
+	call(operator, "POST", "/import?filename=test.csv&commit=1", batch, 200, &imported)
+	if imported.Saved || len(imported.Results) != 2 || imported.Results[1].Status != "error" {
+		t.Fatalf("invalid import did not roll back: %+v", imported)
+	}
+	call(operator, "POST", "/readings", metering.Input{MeterID: heatID, Day: "2028-01-01", Value: "99999.125"}, 201, nil)
+
 	for _, meter := range meters {
 		if meter.Resource != "gas" {
 			continue

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"energyops/internal/access"
@@ -34,15 +36,23 @@ type Reading struct {
 }
 
 func Save(ctx context.Context, db *pgxpool.Pool, actor access.Account, input Input) (bool, error) {
-	day, err := time.Parse(time.DateOnly, input.Day)
-	if err != nil || input.MeterID <= 0 || day.Year() < 2000 || day.Year() > 2100 || !decimal.MatchString(input.Value) {
-		return false, ErrInput
-	}
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback(ctx)
+	created, err := saveReading(ctx, tx, actor, input)
+	if err != nil {
+		return false, err
+	}
+	return created, tx.Commit(ctx)
+}
+
+func saveReading(ctx context.Context, tx pgx.Tx, actor access.Account, input Input) (bool, error) {
+	day, err := time.Parse(time.DateOnly, input.Day)
+	if err != nil || input.MeterID <= 0 || day.Year() < 2000 || day.Year() > 2100 || !decimal.MatchString(input.Value) {
+		return false, ErrInput
+	}
 	var meterID int64
 	err = tx.QueryRow(ctx, `
 		SELECT m.id FROM meters m JOIN branches b ON b.id=m.branch_id WHERE `+inventory.Scope+` AND m.id=$3 FOR UPDATE OF m
@@ -65,23 +75,84 @@ func Save(ctx context.Context, db *pgxpool.Pool, actor access.Account, input Inp
 		return false, ErrConflict
 	}
 	if same != nil {
-		return false, tx.Commit(ctx)
+		return false, nil
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO readings(meter_id,day,value,actor) VALUES ($1,$2,$3::text::numeric,$4)`,
 		meterID, day, input.Value, actor.Login)
 	if err != nil {
 		return false, err
 	}
-	return true, tx.Commit(ctx)
+	return true, nil
 }
 
-func List(ctx context.Context, db *pgxpool.Pool, actor access.Account, branch int64) ([]Reading, error) {
+type ImportRow struct {
+	Row int `json:"row"`
+	Input
+	Status string `json:"status"`
+	Error  string `json:"error,omitempty"`
+}
+
+type ImportResult struct {
+	Saved   bool        `json:"saved"`
+	Results []ImportRow `json:"results"`
+}
+
+func Import(ctx context.Context, db *pgxpool.Pool, actor access.Account, rows []ImportRow, commit bool) (ImportResult, error) {
+	result := ImportResult{Results: slices.Clone(rows)}
+	order := make([]int, len(rows))
+	for i := range rows {
+		order[i] = i
+	}
+	// Acquire meter locks in the same order in every batch.
+	slices.SortStableFunc(order, func(i, j int) int {
+		if rows[i].MeterID < rows[j].MeterID {
+			return -1
+		}
+		if rows[i].MeterID > rows[j].MeterID {
+			return 1
+		}
+		return 0
+	})
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		return result, err
+	}
+	defer tx.Rollback(ctx)
+	valid := true
+	for _, index := range order {
+		row := &result.Results[index]
+		row.Input.Value = strings.Replace(row.Input.Value, ",", ".", 1)
+		created, err := saveReading(ctx, tx, actor, row.Input)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			row.Status, row.Error = "error", "Счётчик недоступен."
+		case errors.Is(err, ErrInput), errors.Is(err, ErrConflict):
+			row.Status, row.Error = "error", err.Error()
+		case err != nil:
+			return result, err
+		case created:
+			row.Status = "new"
+		default:
+			row.Status = "duplicate"
+		}
+		valid = valid && row.Status != "error"
+	}
+	if valid && commit {
+		if err := tx.Commit(ctx); err != nil {
+			return result, err
+		}
+		result.Saved = true
+	}
+	return result, nil
+}
+
+func List(ctx context.Context, db *pgxpool.Pool, actor access.Account, branch int64, own bool) ([]Reading, error) {
 	rows, err := db.Query(ctx, `
 		SELECT m.id,b.name,m.label,d.day::text,d.value::text,r.unit
 		FROM readings d JOIN meters m ON m.id=d.meter_id
 		JOIN branches b ON b.id=m.branch_id JOIN resources r ON r.code=m.resource_code
-		WHERE `+inventory.Scope+` AND ($3::bigint=0 OR b.id=$3) ORDER BY d.day DESC,m.id LIMIT 100
-	`, actor.RegionID, actor.BranchID, branch)
+		WHERE `+inventory.Scope+` AND ($3::bigint=0 OR b.id=$3) AND (NOT $4 OR d.actor=$5) ORDER BY d.day DESC,m.id LIMIT 100
+	`, actor.RegionID, actor.BranchID, branch, own, actor.Login)
 	if err != nil {
 		return nil, err
 	}

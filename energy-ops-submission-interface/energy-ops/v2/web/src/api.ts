@@ -65,11 +65,16 @@ export type Summary = {
   costKopecks: number | null;
   previousCostKopecks: number | null;
   openWork: number;
+  overdueWork: number;
+  upcomingWork: number;
   alerts: Alert[];
   trend: { month: string; volume: number | null; complete: number }[];
 };
 
-export type Work = { id: number; branch: string; title: string; due: string; completed: boolean };
+export type Work = {
+  id: number; branch: string; title: string; due: string; completed: boolean;
+  kind: string; kindName: string; assignee: string; notes: string;
+};
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch('/api/v1' + path, init);

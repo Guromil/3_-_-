@@ -1,9 +1,14 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowDownRight, ArrowLeft, Building2, Check, Search } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { post, request, type Account, type Branch, type Meter, type Reading, type Work } from './api';
+import { Link, NavLink, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { post, request, type Account, type Branch, type Meter, type Reading } from './api';
 import { canManage, format, resources } from './Dashboard';
+import { BranchPlan } from './BranchPlan';
+import { Consumption, Tariffs } from './Consumption';
+import { CustomFields, Result, useCatalog, useSave } from './Settings';
+import { BranchProfile, useRegions } from './BranchProfile';
+import { BranchDocuments, recognize } from './DocumentCenter';
 
 function queryNotice(pending: boolean, error: Error | null, count: number, empty: string): ReactNode {
   if (error) return <p className="notice error" role="alert">{error.message}</p>;
@@ -26,7 +31,10 @@ function readingText(value: string) {
 function AddBranch({ list, onCancel }: { list: Branch[]; onCancel: () => void }) {
   const navigate = useNavigate();
   const client = useQueryClient();
-  const regions = [...new Map(list.map((entry) => [entry.regionId, entry.region]))];
+  const regionRows=useRegions();
+  const regions = regionRows.data?.map((entry)=>[entry.id,entry.name] as const)
+    ?? [...new Map(list.map((entry) => [entry.regionId, entry.region]))];
+  const catalog = useCatalog();
   const create = useMutation({
     mutationFn: (value: unknown) => request<{ id: number }>('/branches',post(value)),
     onSuccess: async ({ id }) => {
@@ -53,7 +61,8 @@ function AddBranch({ list, onCancel }: { list: Branch[]; onCancel: () => void })
         <option value="">Выберите регион</option>
         {regions.map(([id,name]) => <option key={id} value={id}>{name}</option>)}
       </select></label>
-      <label>Тип отделения<input name="type" maxLength={160} required /></label>
+      <label>Тип отделения<input name="type" list="branch-types" maxLength={160} required /></label>
+      <datalist id="branch-types">{catalog.data?.entries.filter((entry)=>entry.kind==='building').map((entry)=><option key={entry.code} value={entry.label}/>)}</datalist>
       <label>Адрес<input name="address" maxLength={160} required /></label>
       <label>Площадь, м²<input name="area" inputMode="decimal" maxLength={13} required /></label>
       <label>Этажей<input name="floors" type="number" min={1} max={24} defaultValue={1} required /></label>
@@ -61,7 +70,8 @@ function AddBranch({ list, onCancel }: { list: Branch[]; onCancel: () => void })
       <label>Ответственный<input name="contact" maxLength={160} required /></label>
       <fieldset className="meter-choice">
         <legend>Установленные счётчики</legend>
-        <div>{resources.map(([code,name]) => <label key={code}><input type="checkbox" name="resources" value={code} />{name}</label>)}</div>
+        <div>{(catalog.data?.entries.filter((e)=>e.kind==='resource').map((e)=>[e.code,e.label])??resources)
+          .map(([code,name]) => <label key={code}><input type="checkbox" name="resources" value={code} />{name}</label>)}</div>
       </fieldset>
       {create.error && <p role="alert" className="error branch-actions">{create.error.message}</p>}
       <div className="branch-actions">
@@ -72,8 +82,33 @@ function AddBranch({ list, onCancel }: { list: Branch[]; onCancel: () => void })
   </section>;
 }
 
-export function Registry({ account }: { account: Account }) {
+function BranchMeters({branch,canEdit}:{branch:Branch;canEdit:boolean}) {
+  const meters = useQuery({queryKey:['meters'],queryFn:()=>request<Meter[]>('/meters')});
+  const catalog = useCatalog();
+  const add = useSave(`/branches/${branch.id}/meters`,['meters','summary','analytics-detail','comparison']);
+  const installed = meters.data?.filter((meter)=>meter.branchId===branch.id) ?? [];
+  const choices = catalog.data?.entries.filter((item)=>item.kind==='resource' && !installed.some((meter)=>meter.resource===item.code)) ?? [];
+  return <section className="panel record-panel">
+    <h2>Счётчики отделения</h2>
+    {queryNotice(meters.isPending,meters.error,installed.length,'Счётчики пока не добавлены.')}
+    {installed.length>0&&<ul className="branch-meter-list">{installed.map((meter)=><li key={meter.id}>{meter.label} · {meter.unit}</li>)}</ul>}
+    {canEdit&&meters.isSuccess&&choices.length>0&&<form className="inline-form" onSubmit={(event)=>{
+      event.preventDefault();
+      add.mutate({resource:new FormData(event.currentTarget).get('resource')});
+    }}>
+      <label>Добавить ресурс<select name="resource" required defaultValue="">
+        <option value="">Выберите ресурс</option>
+        {choices.map((item)=><option key={item.code} value={item.code}>{item.label}</option>)}
+      </select></label>
+      <button className="secondary" disabled={add.isPending}>Добавить счётчик</button>
+    </form>}
+    <Result error={add.error} saved={add.isSuccess}/>
+  </section>;
+}
+
+export function Registry({ account, tab = 'overview' }: { account: Account; tab?: 'overview' | 'plan' | 'resources' }) {
   const { branchId } = useParams();
+  const navigate = useNavigate();
   const branches = useQuery({ queryKey: ['branches'], queryFn: () => request<Branch[]>('/branches') });
   const [term, setTerm] = useState('');
   const [region, setRegion] = useState('');
@@ -88,7 +123,20 @@ export function Registry({ account }: { account: Account }) {
       <Link to="/registry" className="text-link"><ArrowLeft size={16} /> В реестр</Link>
       {queryNotice(branches.isPending, branches.error, branch ? 1 : 0, 'Отделение недоступно.')}
       {branch && <>
-        <div className="page-heading"><div><h1>{branch.name}</h1><p>{branch.region} · {branch.code}</p></div></div>
+        <div className="page-heading"><div><h1>{branch.name}</h1><p>{branch.region} · {branch.code}</p></div>
+          {list.length>1&&<label>Выбрать отделение<select value={branch.id} onChange={(event)=>{
+            const suffix=tab==='overview'?'':'/'+tab;
+            navigate(`/registry/${event.target.value}${suffix}`);
+          }}>{list.map((item)=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
+        </div>
+        <nav className="branch-tabs" aria-label="Карточка отделения">
+          <NavLink to={`/registry/${branch.id}`} end>Об отделении</NavLink>
+          <NavLink to={`/registry/${branch.id}/plan`}>План помещения</NavLink>
+          <NavLink to={`/registry/${branch.id}/resources`}>Ресурсы</NavLink>
+        </nav>
+        {tab==='plan'&&<BranchPlan key={branch.id} branch={branch} canEdit={canManage(account)} />}
+        {tab==='resources'&&<Consumption key={branch.id} branch={branch} />}
+        {tab==='overview'&&<div className="section-stack">
         <section className="panel record-panel">
           <h2>Карточка отделения</h2>
           <dl className="fact-grid branch-facts">
@@ -97,14 +145,25 @@ export function Registry({ account }: { account: Account }) {
             <div><dt>Этажность</dt><dd>{branch.floors}</dd></div>
             <div><dt>Режим работы</dt><dd>{branch.hours}</dd></div><div><dt>Ответственный</dt><dd>{branch.contact}</dd></div>
           </dl>
-          <Link className="text-link" to={`/readings?branch=${branch.id}`}>Показания отделения <ArrowDownRight size={17} /></Link>
+          <div className="inline-actions branch-quick-links">
+            <Link className="text-link" to={`/readings?branch=${branch.id}`}>Показания отделения <ArrowDownRight size={17} /></Link>
+            <Link className="text-link" to={`/documents?branch=${branch.id}`}>Документация</Link>
+            <Link className="text-link" to={`/reconciliation?branch=${branch.id}`}>Сверить квитанцию</Link>
+            <Link className="text-link" to={`/analytics?branch=${branch.id}`}>Проверить аномалии</Link>
+          </div>
         </section>
+        <CustomFields key={branch.id} branch={branch} canEdit={canManage(account)} />
+        <BranchProfile key={branch.id} branch={branch} account={account} />
+        <BranchMeters key={branch.id} branch={branch} canEdit={canManage(account)} />
+        <Tariffs key={branch.id} branch={branch} canEdit={canManage(account)} />
+        <BranchDocuments key={branch.id} branch={branch} canEdit={canManage(account)} />
+        </div>}
       </>}
     </>;
   }
   return <>
     <div className="page-heading"><div><h1>Реестр отделений</h1><p>Карточки объектов в вашей области доступа</p></div>
-      {canManage(account) && list.length > 0 && !adding && <button className="primary" onClick={() => setAdding(true)}>Добавить отделение</button>}
+      {canManage(account) && !adding && <button className="primary" onClick={() => setAdding(true)}>Добавить отделение</button>}
     </div>
     {adding && <AddBranch list={list} onCancel={() => setAdding(false)} />}
     <div className="filter-band">
@@ -133,6 +192,8 @@ export function Readings({ account }: { account: Account }) {
   const canWrite = account.role !== 'director';
   const [meterID, setMeterID] = useState('');
   const [receipt, setReceipt] = useState('');
+  const [value,setValue]=useState('');
+  const [photoFile,setPhotoFile]=useState<File|null>(null);
   const client = useQueryClient();
   const meters = useQuery({ queryKey: ['meters'], queryFn: () => request<Meter[]>('/meters') });
   const readings = useQuery({
@@ -146,7 +207,16 @@ export function Readings({ account }: { account: Account }) {
       void client.invalidateQueries({ queryKey: ['readings'] });
       void client.invalidateQueries({ queryKey: ['meters'] });
       void client.invalidateQueries({ queryKey: ['summary'] });
+      void client.invalidateQueries({ queryKey: ['consumption'] });
+      void client.invalidateQueries({ queryKey: ['my-readings'] });
+      void client.invalidateQueries({ queryKey: ['comparison'] });
+      void client.invalidateQueries({ queryKey: ['report'] });
+      void client.invalidateQueries({ queryKey: ['analytics-detail'] });
     },
+  });
+  const photo=useMutation({
+    mutationFn:({file,receipt}:{file:File;receipt:boolean})=>recognize(file,receipt),
+    onSuccess:(result)=>{if(result.value)setValue(result.value);},
   });
   useEffect(() => {
     if (location.hash === '#new-reading') document.getElementById('reading-meter')?.focus();
@@ -177,9 +247,27 @@ export function Readings({ account }: { account: Account }) {
           {available.map((meter) => <option key={meter.id} value={meter.id}>{meter.branch} · {meter.label}</option>)}
         </select></label>
         <label>Дата<input type="date" name="day" required /></label>
-        <label>Показание<input name="value" inputMode="decimal" required maxLength={21} /></label>
+        <label>Показание<input name="value" inputMode="decimal" required maxLength={21} value={value} onChange={(e)=>setValue(e.target.value)} /></label>
         <button className="primary" disabled={save.isPending}>Сохранить</button>
       </form>}
+      {available.length>0&&<div className="padded">
+        <div className="inline-form">
+          <label>Сделать снимок<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" disabled={photo.isPending}
+            onChange={(event)=>{setPhotoFile(event.target.files?.[0]??null);photo.reset();}}/></label>
+          <label>Выбрать фото<input type="file" accept="image/jpeg,image/png,image/webp" disabled={photo.isPending}
+            onChange={(event)=>{setPhotoFile(event.target.files?.[0]??null);photo.reset();}}/></label>
+        </div>
+        <div className="inline-form">
+          <button type="button" className="secondary" disabled={!photoFile||photo.isPending}
+            onClick={()=>{if(photoFile)photo.mutate({file:photoFile,receipt:false});}}>Распознать счётчик</button>
+          <button type="button" className="secondary" disabled={!photoFile||photo.isPending}
+            onClick={()=>{if(photoFile)photo.mutate({file:photoFile,receipt:true});}}>Распознать квитанцию</button>
+        </div>
+        {photo.error&&<p className="error" role="alert">{photo.error.message}</p>}
+        {photo.isPending&&<p role="status">Распознаём фото…</p>}
+        {photo.data&&<p className="muted" role="status">{photo.data.value?'Проверьте значение перед сохранением.':'Текущее показание не найдено. Проверьте текст квитанции.'}</p>}
+        {photo.data?.text&&<details className="history-row"><summary>Текст квитанции</summary><pre className="recognized-text">{photo.data.text}</pre></details>}
+      </div>}
       {selected?.lastValue && selected.lastDay && <p className="muted">Последнее показание — {readingText(selected.lastValue)} {selected.unit} от {dateText(selected.lastDay)}.</p>}
       {save.error && <p role="alert" className="error">{save.error.message}</p>}
       {receipt && <p className="success" role="status"><Check size={18} />{receipt}</p>}
@@ -189,33 +277,6 @@ export function Readings({ account }: { account: Account }) {
       <table><thead><tr><th>ОПС</th><th>Счётчик</th><th>Дата</th><th>Показание</th></tr></thead>
         <tbody>{rows.map((entry) => <tr key={entry.meterId + '-' + entry.day}><td>{entry.branch}</td><td>{entry.label}</td>
           <td>{dateText(entry.day)}</td><td>{readingText(entry.value)} {entry.unit}</td></tr>)}</tbody></table>
-    </div>}
-  </>;
-}
-
-export function Works({ account }: { account: Account }) {
-  const client = useQueryClient();
-  const works = useQuery({ queryKey: ['works'], queryFn: () => request<Work[]>('/work-orders') });
-  const complete = useMutation({
-    mutationFn: (id: number) => request(`/work-orders/${id}/complete`, { method: 'POST' }),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ['works'] });
-      void client.invalidateQueries({ queryKey: ['summary'] });
-    },
-  });
-  const rows = works.data ?? [];
-  return <>
-    <div className="page-heading"><div><h1>Работы</h1><p>Проверки, запланированные по отклонениям потребления</p></div></div>
-    {complete.error && <p className="notice error" role="alert">{complete.error.message}</p>}
-    {queryNotice(works.isPending, works.error, rows.length, 'Проверок пока нет. Запланировать их можно из карточки отклонения.')}
-    {rows.length > 0 && <div className="panel table-wrap" role="region" aria-label="Журнал работ" tabIndex={0}>
-      <table><thead><tr><th>Работа</th><th>Срок</th><th>Статус</th>{canManage(account) && <th>Действие</th>}</tr></thead>
-        <tbody>{rows.map((entry) => <tr key={entry.id}>
-          <td><strong>{entry.title}</strong><small>{entry.branch}</small></td><td>{dateText(entry.due)}</td>
-          <td>{entry.completed ? <span className="success">Выполнена</span> : 'Запланирована'}</td>
-          {canManage(account) && <td>{!entry.completed && <button className="secondary" disabled={complete.isPending} onClick={() => complete.mutate(entry.id)}>Отметить выполнение</button>}</td>}
-        </tr>)}</tbody>
-      </table>
     </div>}
   </>;
 }

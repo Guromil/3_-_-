@@ -43,22 +43,52 @@ type Summary struct {
 	CostKopecks         *int64  `json:"costKopecks"`
 	PreviousCostKopecks *int64  `json:"previousCostKopecks"`
 	OpenWork            int     `json:"openWork"`
+	OverdueWork         int     `json:"overdueWork"`
+	UpcomingWork        int     `json:"upcomingWork"`
 	Trend               []Point `json:"trend"`
 	Alerts              []Alert `json:"alerts"`
+	Sites               []Site  `json:"sites"`
+}
+
+type Site struct {
+	BranchID      int64    `json:"branchId"`
+	Name          string   `json:"name"`
+	Region        string   `json:"region"`
+	Actual        *float64 `json:"actual"`
+	PerArea       *float64 `json:"perArea"`
+	PerVisitor    *float64 `json:"perVisitor"`
+	VisitorSource string   `json:"visitorSource"`
+	HDD           *int     `json:"hdd"`
+	Baseline      *float64 `json:"baseline"`
+	Deviation     *float64 `json:"deviation"`
+	Rank          int      `json:"rank"`
+	Peers         int      `json:"peers"`
+	PeerIDs       []int64  `json:"peerIds,omitempty"`
+	Cost          *int64   `json:"costKopecks"`
+	Flagged       bool     `json:"flagged"`
+	Applicable    bool     `json:"applicable"`
+	Rate          *int64   `json:"rateKopecks"`
 }
 
 type measurement struct {
-	id, regionID             int64
-	name, region, branchType string
-	month                    time.Time
-	meters                   int
-	area                     float64
-	hdd, visitors            *int
-	used                     *float64
-	cost, rate               *int64
+	id, regionID                          int64
+	name, region, branchType              string
+	month                                 time.Time
+	meters                                int
+	area                                  float64
+	hdd, visitors                         *int
+	visitorSource                         string
+	climate, building, heating, equipment string
+	weeklyHours                           *float64
+	used                                  *float64
+	cost, rate                            *int64
 }
 
 func Build(ctx context.Context, db *pgxpool.Pool, a access.Account, month time.Time, resource string, region int64) (Summary, error) {
+	return BuildWithScope(ctx, db, a, month, resource, region, false)
+}
+
+func BuildWithScope(ctx context.Context, db *pgxpool.Pool, a access.Account, month time.Time, resource string, region int64, network bool) (Summary, error) {
 	result := Summary{Month: month.Format("2006-01"), Resource: resource, Trend: []Point{}, Alerts: []Alert{}}
 	if err := db.QueryRow(ctx, "SELECT unit FROM resources WHERE code=$1", resource).Scan(&result.Unit); err != nil {
 		return result, err
@@ -69,12 +99,16 @@ func Build(ctx context.Context, db *pgxpool.Pool, a access.Account, month time.T
 		WITH scoped AS (
 			SELECT b.*,r.name AS region
 			FROM branches b JOIN regions r ON r.id=b.region_id
-			WHERE `+inventory.Scope+` AND ($3::bigint=0 OR b.region_id=$3)
+			WHERE `+inventory.Scope+` AND ($3::bigint=0 OR b.region_id=$3 OR $7::boolean)
 		), months AS (
 			SELECT d::date AS month,(d+interval '1 month')::date AS finish
 			FROM generate_series($4::date::timestamp,$5::date::timestamp,interval '1 month') d
 		)
 		SELECT b.id,b.region_id,b.name,b.region,b.branch_type,p.month,b.area::float8,c.heating_degree_days,c.visitors,
+		       COALESCE(c.visitor_source,'visitors'),
+		       COALESCE(profile.details->>'climate',''),COALESCE(profile.details->>'building',''),
+		       COALESCE(profile.details->>'heating',''),COALESCE(profile.details->>'equipment',''),
+		       (profile.details->>'weeklyHours')::float8,
 		       count(m.id)::int,
 		       CASE WHEN count(m.id)>0 AND count(hi.value-lo.value)=count(m.id)
 		            THEN sum(hi.value-lo.value)::float8 END AS used,
@@ -82,6 +116,7 @@ func Build(ctx context.Context, db *pgxpool.Pool, a access.Account, month time.T
 		            THEN sum(round((hi.value-lo.value)*rate.kopecks))::bigint END AS cost,
 		       rate.kopecks
 		FROM scoped b CROSS JOIN months p
+		LEFT JOIN branch_profiles profile ON profile.branch_id=b.id
 		LEFT JOIN monthly_context c ON c.branch_id=b.id AND c.month=p.month
 		LEFT JOIN meters m ON m.branch_id=b.id AND m.resource_code=$6
 		LEFT JOIN readings lo ON lo.meter_id=m.id AND lo.day=p.month
@@ -93,15 +128,16 @@ func Build(ctx context.Context, db *pgxpool.Pool, a access.Account, month time.T
 			)
 			ORDER BY t.starts DESC LIMIT 1
 		) rate ON true
-		GROUP BY b.id,b.region_id,b.name,b.region,b.branch_type,p.month,b.area,c.heating_degree_days,c.visitors,rate.kopecks
+		GROUP BY b.id,b.region_id,b.name,b.region,b.branch_type,p.month,b.area,c.heating_degree_days,c.visitors,c.visitor_source,profile.details,rate.kopecks
 		ORDER BY p.month,b.id
-	`, a.RegionID, a.BranchID, region, from, month, resource)
+	`, a.RegionID, a.BranchID, region, from, month, resource, network)
 	if err != nil {
 		return result, err
 	}
 	records, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (measurement, error) {
 		var m measurement
-		err := row.Scan(&m.id, &m.regionID, &m.name, &m.region, &m.branchType, &m.month, &m.area, &m.hdd, &m.visitors, &m.meters, &m.used, &m.cost, &m.rate)
+		err := row.Scan(&m.id, &m.regionID, &m.name, &m.region, &m.branchType, &m.month, &m.area, &m.hdd, &m.visitors,
+			&m.visitorSource, &m.climate, &m.building, &m.heating, &m.equipment, &m.weeklyHours, &m.meters, &m.used, &m.cost, &m.rate)
 		return m, err
 	})
 	if err != nil {
@@ -118,6 +154,12 @@ func Build(ctx context.Context, db *pgxpool.Pool, a access.Account, month time.T
 	var previousPriced int
 	for _, row := range records {
 		key := row.month.Format("2006-01")
+		if key == result.Month {
+			current = append(current, row)
+		}
+		if region != 0 && row.regionID != region {
+			continue
+		}
 		if row.used != nil {
 			entry := byMonth[key]
 			var volume float64
@@ -144,7 +186,6 @@ func Build(ctx context.Context, db *pgxpool.Pool, a access.Account, month time.T
 			result.Priced++
 			cost += *row.cost
 		}
-		current = append(current, row)
 	}
 	result.Complete = byMonth[result.Month].complete
 	if result.Priced > 0 {
@@ -158,18 +199,37 @@ func Build(ctx context.Context, db *pgxpool.Pool, a access.Account, month time.T
 		item := byMonth[key]
 		result.Trend = append(result.Trend, Point{key, item.volume, item.complete})
 	}
-	result.Alerts, result.Rated = identify(current, resource)
+	result.Alerts, result.Rated, result.Sites = identify(current, resource, network, region)
 	err = db.QueryRow(ctx, `
-		SELECT count(*)::int FROM work_orders w JOIN branches b ON b.id=w.branch_id
+		SELECT count(*)::int,
+			count(*) FILTER (WHERE w.due<(now() AT TIME ZONE 'Europe/Moscow')::date)::int,
+			count(*) FILTER (WHERE w.due BETWEEN (now() AT TIME ZONE 'Europe/Moscow')::date
+				AND (now() AT TIME ZONE 'Europe/Moscow')::date+7)::int
+		FROM work_orders w JOIN branches b ON b.id=w.branch_id
 		WHERE `+inventory.Scope+` AND ($3::bigint=0 OR b.region_id=$3) AND w.completed_at IS NULL
-	`, a.RegionID, a.BranchID, region).Scan(&result.OpenWork)
+	`, a.RegionID, a.BranchID, region).Scan(&result.OpenWork, &result.OverdueWork, &result.UpcomingWork)
 	return result, err
 }
 
-func identify(records []measurement, resource string) ([]Alert, int) {
+func identify(records []measurement, resource string, network bool, region int64) ([]Alert, int, []Site) {
 	alerts := []Alert{}
+	sites := make([]Site, 0, len(records))
 	rated := 0
 	for _, target := range records {
+		if region != 0 && target.regionID != region {
+			continue
+		}
+		sites = append(sites, Site{BranchID: target.id, Name: target.name, Region: target.region, Actual: target.used, HDD: target.hdd,
+			VisitorSource: target.visitorSource, Applicable: target.meters > 0, Rate: target.rate, Cost: target.cost})
+		detail := &sites[len(sites)-1]
+		if target.used != nil && target.area > 0 {
+			perArea := *target.used / target.area
+			detail.PerArea = &perArea
+			if target.visitors != nil && *target.visitors > 0 {
+				perVisitor := *target.used / float64(*target.visitors)
+				detail.PerVisitor = &perVisitor
+			}
+		}
 		normalized, denominator, ok := intensity(target, resource)
 		if !ok {
 			continue
@@ -177,8 +237,9 @@ func identify(records []measurement, resource string) ([]Alert, int) {
 		var peers []float64
 		for _, candidate := range records {
 			value, _, ok := intensity(candidate, resource)
-			if ok && comparable(target, candidate) {
+			if ok && comparable(target, candidate, network) {
 				peers = append(peers, value)
+				detail.PeerIDs = append(detail.PeerIDs, candidate.id)
 			}
 		}
 		if len(peers) < 3 {
@@ -189,6 +250,15 @@ func identify(records []measurement, resource string) ([]Alert, int) {
 			continue
 		}
 		rated++
+		siteBaseline := baseline * denominator
+		siteDeviation := (normalized/baseline - 1) * 100
+		detail.Baseline, detail.Deviation, detail.Peers = &siteBaseline, &siteDeviation, len(peers)
+		detail.Rank = 1
+		for _, peer := range peers {
+			if peer > normalized+1e-12 {
+				detail.Rank++
+			}
+		}
 		deviations := make([]float64, len(peers))
 		for i, value := range peers {
 			deviations[i] = math.Abs(value - baseline)
@@ -197,6 +267,7 @@ func identify(records []measurement, resource string) ([]Alert, int) {
 		if normalized <= threshold {
 			continue
 		}
+		detail.Flagged = true
 		alert := Alert{BranchID: target.id, Name: target.name, Region: target.region, Actual: *target.used,
 			Baseline: baseline * denominator, Threshold: threshold * denominator,
 			Deviation: (normalized/baseline - 1) * 100, Peers: len(peers)}
@@ -228,7 +299,7 @@ func identify(records []measurement, resource string) ([]Alert, int) {
 			return 0
 		}
 	})
-	return alerts, rated
+	return alerts, rated, sites
 }
 
 func intensity(m measurement, resource string) (float64, float64, bool) {
@@ -245,8 +316,12 @@ func intensity(m measurement, resource string) (float64, float64, bool) {
 	return *m.used / denominator, denominator, true
 }
 
-func comparable(a, b measurement) bool {
-	if a.id == b.id || a.regionID != b.regionID || a.branchType != b.branchType {
+func comparable(a, b measurement, network bool) bool {
+	if a.id == b.id || !network && a.regionID != b.regionID || a.branchType != b.branchType || a.visitorSource != b.visitorSource ||
+		a.climate != b.climate || a.building != b.building || a.heating != b.heating || a.equipment != b.equipment {
+		return false
+	}
+	if (a.weeklyHours == nil) != (b.weeklyHours == nil) || a.weeklyHours != nil && math.Abs(*b.weeklyHours / *a.weeklyHours - 1) > .2 {
 		return false
 	}
 	ratio := b.area / a.area

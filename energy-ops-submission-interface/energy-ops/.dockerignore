@@ -4,3 +4,6 @@ node_modules
 .git
 .env
 deliverables/
+**/node_modules/
+**/.local/
+**/dist/
