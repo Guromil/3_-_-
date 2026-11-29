@@ -1,0 +1,21 @@
+{
+  "name": "energy-ops",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "demo": "node server.mjs --demo",
+    "demo:roles": "node server.mjs --demo --auth",
+    "test": "node --test"
+  },
+  "overrides": { "exceljs": { "uuid": "11.1.1" } },
+  "dependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@tesseract.js-data/rus": "1.0.0",
+    "exceljs": "4.4.0",
+    "tesseract.js": "^7.0.0"
+  }
+}

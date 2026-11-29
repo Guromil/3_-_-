@@ -1,0 +1,10 @@
+services:
+  energy:
+    build: .
+    ports:
+      - "127.0.0.1:${ENERGY_PUBLIC_PORT:-3010}:3010"
+    volumes:
+      - energy-data:/data
+    restart: unless-stopped
+volumes:
+  energy-data:
